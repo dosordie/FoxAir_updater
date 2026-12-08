@@ -111,6 +111,27 @@ gemessene 2 + 3 + 311 Sekunden im Real-Timing-Profil; UART-Verarbeitung läuft
 währenddessen weiter. Dies simuliert Zeit und Protokoll des Mainboards,
 keine echte Flashprogrammierung.
 
+## Aussagegrenzen
+
+- Getestet werden unveränderte Original-DTU-ELFs unter QEMU, kein physisches
+  LTE-Modem. Mainboard-Flash, Promotion und Neustart sind Protokollmodelle.
+- Die Warteschlange isoliert vollständige Antworten für den tatsächlich
+  beobachteten PHNIX-Empfänger. Der Abstand ist kein Beweis einer exakten
+  physischen RS485-Zeitkonstante.
+- Der vorhandene Lab-Abschluss wartet auf passende C37B3/5. Die Boardanalyse
+  beschreibt die reale Promotion nach C37B3 dagegen als unabhängig vom ACK;
+  ein verlorenes Status-ACK ist daher kein vollständig originalgetreu
+  abgebildeter Flash-/Recoveryfall. Normale bestätigte Abschlussfolgen und
+  fehlerhafte Quittierungen werden im Lab getrennt geprüft.
+- Ein QEMU-GDB-Stop ergibt im Host-procfs nicht zuverlässig den realen
+  Linux-Zustand `t` mit eigenem `gdbserver` als Tracer. Positive 60-Sekunden-
+  Tracing-Recovery und der darauf aufbauende aktive 45-Minuten-Neustart sind
+  damit nicht allein durch einen normalen QEMU-Erfolg abgenommen. Keine
+  nachgebildeten procfs-Erfolgswerte und keine gelockerten Produktivgates.
+- Frisches C544 kann erst nach normalem Detach eintreffen. Das darf einen
+  bestätigten Board-/Cleanup-Erfolg nicht nachträglich zum Fehler machen;
+  `target_version_confirmed` bleibt dann separat unbestätigt.
+
 Der vorherige Benutzerlauf `20261208-143021-7500`, inklusive Payload,
 temporärer Display-Datei und regulärer Diagnose-/UART-Dateien, wurde vor dem
 Reset unter `/home/lte/issue71-timing-before` gesichert. Dessen Abschluss-
