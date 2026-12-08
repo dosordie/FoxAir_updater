@@ -28,6 +28,13 @@ VARIANTS = {
 RUN_ID = "issue71-late-01"
 SERVICE_STAND_IN = """
 import ctypes, sys, time
+# Yama ptrace_scope=1 (e.g. GitHub Ubuntu runners, non-root) only lets the
+# parent read /proc/PID/mem; the supervisor is a sibling. On the DTU it runs
+# as root. PR_SET_PTRACER = 0x59616d61, PR_SET_PTRACER_ANY = -1.
+try:
+    ctypes.CDLL(None, use_errno=True).prctl(0x59616d61, ctypes.c_ulong(-1 & 0xFFFFFFFFFFFFFFFF), 0, 0, 0)
+except (OSError, AttributeError):
+    pass
 step = ctypes.create_string_buffer(bytes([int(sys.argv[1])]) * 16)
 print(ctypes.addressof(step), flush=True)
 time.sleep(600)
