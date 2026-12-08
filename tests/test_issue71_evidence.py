@@ -27,7 +27,7 @@ class EvidenceShellTests(unittest.TestCase):
             with self.subTest(version=path.name), tempfile.TemporaryDirectory() as temp:
                 for name, value in (fixtures or {}).items():
                     (Path(temp) / name).write_bytes(value)
-                script = ("set -eu\nRUN_DIR=" + shlex.quote(temp)
+                script = ("set -eux\nRUN_DIR=" + shlex.quote(temp)
                           + '\nHOOK_STATUS="$RUN_DIR/hook"\nHOOK_RUNTIME="$RUN_DIR"\n'
                           + setup + "\n"
                           + "\n".join(function(path.read_text(), n) for n in (["observe_board_events"] if "observe_completion" in names else []) + names) + body)
@@ -41,6 +41,10 @@ class EvidenceShellTests(unittest.TestCase):
 uptime_seconds() { echo 200; }
 log_event() { :; }
 read_process_u8() { echo 12; }
+# The fixture does not need a real Linux trace state for event ordering.
+awk() {
+    case "$*" in */proc/*/status*) echo 'S 0';; *) command awk "$@";; esac
+}
 OFFSET=100 LENGTH=100 MONO_LAST_OFFSET=100 TRANSFER_STARTED=true
 LAST_TRANSFER_UPTIME=100 LAST_GDB_UPTIME=100 LAST_OTA_UPTIME=100
 GDB_EVENT_COUNT=0 C36E_EVENT_COUNT=0 C36E_LAST_STATUS=0 C36E_INITIAL_STATUS=0
@@ -56,7 +60,7 @@ for poll in 1 2 3; do
     observe_completion
     test "$C36E_STATUS:$BOARD_STEP" = 5:12
 done
-test "$(wc -l < "$RUN_DIR/c36e-events.log")" = 3
+test "$(wc -l < "$RUN_DIR/c36e-events.log")" -eq 3
 printf '6 12\n' >> "$HOOK_STATUS.c36e"
 observe_completion
 test "$C36E_STATUS:$C36E_CONFLICT:$BOARD_SUCCESS_REPORTED" = 6:true:true
@@ -141,6 +145,7 @@ exit 2
         for out in self.run_both(setup, body, ["observe_completion"], {"gdbserver.pid": b"111\n"}):
             self.assertIn("before-sixty\nattempted\nguard:97:debugger_tracing_stalled", out)
 
+    @unittest.skipUnless(sys.platform.startswith("linux") and Path("/proc/self/cmdline").is_file(), "Linux procfs required for real process identity fixture")
     def test_remote_45_minute_gate_rechecks_live_tracer_events_and_board_evidence(self):
         # A harmless local child supplies a real /proc/cmdline to the real
         # shell guard. No modem or reboot command is involved in this fixture.

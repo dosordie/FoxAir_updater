@@ -48,12 +48,12 @@ ABORT=$RUN_DIR/abort.request
 json_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g; s/[[:cntrl:]]/ /g'; }
 json_string() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" "$PACKAGE" | head -n 1; }
 json_number() { sed -n "s/.*\"$1\":\([0-9][0-9]*\).*/\1/p" "$PACKAGE" | head -n 1; }
-json_bool() { sed -n "s/.*\"$1\":\(true\|false\).*/\1/p" "$PACKAGE" | head -n 1; }
+json_bool() { sed -n -e "s/.*\"$1\":\(true\).*/\1/p" -e "s/.*\"$1\":\(false\).*/\1/p" "$PACKAGE" | head -n 1; }
 status_string() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" "$STATUS" 2>/dev/null | head -n 1; }
-status_bool() { sed -n "s/.*\"$1\":\(true\|false\).*/\1/p" "$STATUS" 2>/dev/null | head -n 1; }
+status_bool() { sed -n -e "s/.*\"$1\":\(true\).*/\1/p" -e "s/.*\"$1\":\(false\).*/\1/p" "$STATUS" 2>/dev/null | head -n 1; }
 status_number() { sed -n "s/.*\"$1\":\([0-9][0-9]*\).*/\1/p" "$STATUS" 2>/dev/null | head -n 1; }
 hook_string() { printf '%s\n' "$HOOK_SNAPSHOT" | sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" | head -n 1; }
-hook_bool() { printf '%s\n' "$HOOK_SNAPSHOT" | sed -n "s/.*\"$1\":\(true\|false\).*/\1/p" | head -n 1; }
+hook_bool() { printf '%s\n' "$HOOK_SNAPSHOT" | sed -n -e "s/.*\"$1\":\(true\).*/\1/p" -e "s/.*\"$1\":\(false\).*/\1/p" | head -n 1; }
 hook_number() { printf '%s\n' "$HOOK_SNAPSHOT" | sed -n "s/.*\"$1\":\([0-9][0-9]*\).*/\1/p" | head -n 1; }
 
 rotate_log() {
@@ -747,10 +747,10 @@ version_evidence() {
     if test -r "$RUN_DIR/version-probe.boot" &&
        test "$(cat "$RUN_DIR/version-probe.boot")" = "$current_boot" &&
        test -r "$RUN_DIR/version-probe.json.c544"; then
-        actual=$(od -An -tx1 -j14 -N12 "$RUN_DIR/version-probe.json.c544" | tr -d ' \r\n')
-        expected=$(printf '%s%s' "$expected_code" "$expected_wire" | od -An -tx1 | tr -d ' \r\n')
-        ssid=$(od -An -tx1 -N2 "$RUN_DIR/version-probe.json.c544" | tr -d ' \r\n')
-        if test "$ssid" = "$(json_string target_ssid)" && test "$(wc -c < "$RUN_DIR/version-probe.json.c544")" = 26 && test "$actual" = "$expected"; then
+        actual=$(od -An -tx1 -j14 -N12 "$RUN_DIR/version-probe.json.c544" | tr -d '[:space:]')
+        expected=$(printf '%s%s' "$expected_code" "$expected_wire" | od -An -tx1 | tr -d '[:space:]')
+        ssid=$(od -An -tx1 -N2 "$RUN_DIR/version-probe.json.c544" | tr -d '[:space:]')
+        if test "$ssid" = "$(json_string target_ssid)" && test "$(wc -c < "$RUN_DIR/version-probe.json.c544")" -eq 26 && test "$actual" = "$expected"; then
             TARGET_VERSION_CONFIRMED=true TARGET_VERSION_SOURCE=C544
         fi
     fi
