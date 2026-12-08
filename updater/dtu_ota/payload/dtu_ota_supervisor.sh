@@ -737,8 +737,15 @@ version_evidence() {
         actual=$(od -An -tx1 -j14 -N12 "$RUN_DIR/version-probe.json.c544" | tr -d '[:space:]')
         expected=$(printf '%s%s' "$expected_code" "$expected_wire" | od -An -tx1 | tr -d '[:space:]')
         ssid=$(od -An -tx1 -N2 "$RUN_DIR/version-probe.json.c544" | tr -d '[:space:]')
-        if test "$ssid" = "$(json_string target_ssid)" && test "$(wc -c < "$RUN_DIR/version-probe.json.c544")" -eq 26 && test "$actual" = "$expected"; then
-            TARGET_VERSION_CONFIRMED=true TARGET_VERSION_SOURCE=C544
+        if test "$ssid" = "$(json_string target_ssid)" && test "$(wc -c < "$RUN_DIR/version-probe.json.c544")" -eq 26; then
+            if test "$actual" = "$expected"; then
+                TARGET_VERSION_CONFIRMED=true TARGET_VERSION_SOURCE=C544
+            else
+                # Fresh, complete board evidence for this SSID contradicts
+                # a manual display confirmation. Never authorize recovery
+                # on the manual claim in that case.
+                TARGET_VERSION_CONFIRMED=false TARGET_VERSION_SOURCE=
+            fi
         fi
     fi
 }

@@ -97,6 +97,57 @@ test "$TARGET_VERSION_CONFIRMED" = false
         self.assertEqual(len(frame), 26)
         self.run_both(setup, body, ["version_evidence"], {"version-probe.json.c544": frame})
 
+    def test_display_confirmation_cannot_override_contradictory_fresh_c544(self):
+        setup = """
+boot_fingerprint() { echo this-boot; }
+json_string() { case "$1" in wire_version) echo 0034;; software_code) echo 82400644;; target_ssid) echo 0063;; esac; }
+"""
+        body = """
+printf '0034 this-boot\n' > "$RUN_DIR/display-version.confirm"
+version_evidence
+test "$TARGET_VERSION_CONFIRMED:$TARGET_VERSION_SOURCE" = true:display
+echo this-boot > "$RUN_DIR/version-probe.boot"
+# Full fresh C544 for the same SSID reports a different version.
+version_evidence
+test "$TARGET_VERSION_CONFIRMED" = false
+# A valid current C544 can confirm the target.
+printf '0034' | dd of="$RUN_DIR/version-probe.json.c544" bs=1 seek=22 conv=notrunc 2>/dev/null
+version_evidence
+test "$TARGET_VERSION_CONFIRMED:$TARGET_VERSION_SOURCE" = true:C544
+# Neither a stale C544 nor a stale display confirmation is sufficient.
+echo previous-boot > "$RUN_DIR/version-probe.boot"
+printf '0034 previous-boot\n' > "$RUN_DIR/display-version.confirm"
+version_evidence
+test "$TARGET_VERSION_CONFIRMED" = false
+"""
+        frame = b"\x00\x63" + b"823003140000" + b"824006440033"
+        self.run_both(setup, body, ["version_evidence"], {"version-probe.json.c544": frame})
+
+    def test_c544_requires_exact_payload_length_and_software_code(self):
+        setup = """
+boot_fingerprint() { echo this-boot; }
+json_string() { case "$1" in wire_version) echo 0034;; software_code) echo 82400644;; target_ssid) echo 0063;; esac; }
+"""
+        body = """
+echo this-boot > "$RUN_DIR/version-probe.boot"
+version_evidence
+test "$TARGET_VERSION_CONFIRMED" = false
+# A 25-byte or 27-byte packet cannot be used as evidence.
+printf '4' >> "$RUN_DIR/version-probe.json.c544"
+version_evidence
+test "$TARGET_VERSION_CONFIRMED:$TARGET_VERSION_SOURCE" = true:C544
+printf 'X' >> "$RUN_DIR/version-probe.json.c544"
+version_evidence
+test "$TARGET_VERSION_CONFIRMED" = false
+dd if="$RUN_DIR/version-probe.json.c544" of="$RUN_DIR/short" bs=1 count=26 2>/dev/null
+mv "$RUN_DIR/short" "$RUN_DIR/version-probe.json.c544"
+printf '82400645' | dd of="$RUN_DIR/version-probe.json.c544" bs=1 seek=14 conv=notrunc 2>/dev/null
+version_evidence
+test "$TARGET_VERSION_CONFIRMED" = false
+"""
+        frame = b"\x00\x63" + b"823003140000" + b"82400644003"
+        self.run_both(setup, body, ["version_evidence"], {"version-probe.json.c544": frame})
+
     def test_partial_transfer_conflict_or_promotion_blocks_recovery(self):
         setup = """
 json_number() { echo 289806; }
