@@ -65,6 +65,7 @@ TEXT_FILES = (
     "debugger-forensics.txt",
     "completion-guard",
     "hook-status.json.exit",
+    "detach-sigint.sent",
     "hook-status.json.c36e",
     "hook-status.json.gdb-events",
     "launcher.log",

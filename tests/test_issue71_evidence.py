@@ -445,6 +445,60 @@ cat "$RUN_DIR/debugger-forensics.txt"
             self.assertIn("SigIgn:", out)
             self.assertIn("gdb.log: PHNIX later-c36e status=5", out)
 
+    @unittest.skipUnless(sys.platform.startswith("linux") and Path("/proc/self/cmdline").is_file(), "Linux procfs required")
+    def test_cooperative_detach_interrupts_each_debugger_at_most_once(self):
+        # A second SIGINT to a GDB waiting on an unresponsive gdbserver drops
+        # the connection without detach. Repeated GUI recovery requests must
+        # therefore never re-interrupt the same debugger process.
+        setup = """
+completion_recovery_enabled() { return 0; }
+completion_board_ready() { return 0; }
+read_process_u8() { echo 12; }
+status_string() { echo boot-a; }
+boot_fingerprint() { echo boot-a; }
+save_completion_diagnostics() { return 0; }
+communication_cleanup_verified() { return 1; }
+log_event() { echo "log: $1"; }
+sleep() { :; }
+echo 0 > "$RUN_DIR/tick"
+uptime_seconds() { t=$(( $(cat "$RUN_DIR/tick") + 40 )); echo "$t" > "$RUN_DIR/tick"; echo "$t"; }
+SERVICE_PID=$$ BOARD_OTA_STEP_ADDR=1
+echo "$HOOK_STATUS" > "$RUN_DIR/runtime.gdb"
+echo 0 > "$RUN_DIR/gdbserver.pid"
+start_debugger() {
+    python3 -I -c 'import signal, sys, time
+n = 0
+def hit(*_):
+    global n
+    n += 1
+    open(sys.argv[1], "w").write(str(n))
+signal.signal(signal.SIGINT, hit)
+open(sys.argv[1] + ".ready", "w").write("1")
+time.sleep(20)' "$1" gdb -x "$RUN_DIR/runtime.gdb" < /dev/null > /dev/null 2>&1 &
+    DEBUGGER=$!
+    while ! test -f "$1.ready"; do command sleep 0.05; done
+    echo "$DEBUGGER" > "$RUN_DIR/gdb.pid"
+}
+"""
+        body = """
+start_debugger "$RUN_DIR/first.count"
+request_cooperative_detach || true
+request_cooperative_detach || true
+request_cooperative_detach || true
+command sleep 0.3
+echo "first=$(cat "$RUN_DIR/first.count")"
+kill "$DEBUGGER"
+start_debugger "$RUN_DIR/second.count"
+request_cooperative_detach || true
+command sleep 0.3
+echo "second=$(cat "$RUN_DIR/second.count")"
+kill "$DEBUGGER"
+"""
+        for out in self.run_both(setup, body, ["request_cooperative_detach"]):
+            self.assertIn("first=1", out)
+            self.assertIn("second=1", out)
+            self.assertEqual(out.count("not repeating"), 2, out)
+
 class RebootPresentationTests(unittest.TestCase):
     def status(self):
         return dict(run_id="test", terminal=False, recovery="required", phase="recovery-required",

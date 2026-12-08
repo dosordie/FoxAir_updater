@@ -874,7 +874,17 @@ request_cooperative_detach() {
     save_completion_diagnostics || return 1
     printf 'set $detach_requested = 1\n' > "$HOOK_RUNTIME/detach-request.gdb.new" || return 1
     mv "$HOOK_RUNTIME/detach-request.gdb.new" "$HOOK_RUNTIME/detach-request.gdb" || return 1
-    kill -INT "$debugger" || return 1
+    # At most ONE interrupt per debugger process: while gdbserver does not
+    # answer, a second SIGINT makes GDB drop the connection WITHOUT detaching
+    # and leaves the service traced by gdbserver (Issue #71 lab finding).
+    debugger_identity=$(process_identity "$debugger")
+    if test "$(cat "$RUN_DIR/detach-sigint.sent" 2>/dev/null)" = "$debugger_identity"; then
+        log_event "cooperative detach: interrupt already sent to debugger $debugger_identity; not repeating"
+    else
+        printf '%s\n' "$debugger_identity" > "$RUN_DIR/detach-sigint.sent.new" &&
+            mv "$RUN_DIR/detach-sigint.sent.new" "$RUN_DIR/detach-sigint.sent" || return 1
+        kill -INT "$debugger" || return 1
+    fi
     deadline=$(( $(uptime_seconds) + 30 ))
     while test "$(uptime_seconds)" -lt "$deadline"; do
         if test -f "$HOOK_RUNTIME/communication-detached" && communication_cleanup_verified; then
