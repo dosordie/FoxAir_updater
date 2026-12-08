@@ -31,7 +31,7 @@ jobs:
           python-version: "3.11"
 
       - name: Stamp development build version (without touching main or tagging)
-        if: github.ref_name == 'work/issue-68-dtu-diagnostics' || startsWith(github.ref_name, 'work/issue-71-')
+        if: github.ref_name == 'work/issue-68-dtu-diagnostics' || startsWith(github.ref_name, 'work/issue-71-') || github.ref_name == 'claude/fervent-mayer-8d1vz9'
         shell: pwsh
         run: |
           $version = if ($env:GITHUB_REF_NAME -eq 'claude/fervent-mayer-8d1vz9') { '0.5.4-dev.12' } elseif ($env:GITHUB_REF_NAME -eq 'work/issue-71-ota-watchdog') { '0.5.4-dev.11' } elseif ($env:GITHUB_REF_NAME -eq 'work/issue-71-ci-review-fixes') { '0.5.4-dev.9' } else { '0.5.3-dev.1' }
