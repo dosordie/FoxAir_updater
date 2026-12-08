@@ -462,7 +462,9 @@ class MainWindow(legacy.MainWindow):
             super()._done(op, code, output)
             return
 
-        super()._done("handled-result", code, output)
+        quiet_poll = (op == "runner-status" and code == 0
+                      and getattr(self, "_passive_runner_poll", False))
+        super()._done("quiet-poll-result" if quiet_poll else "handled-result", code, output)
 
         if op == "runner-log":
             if code != 0:

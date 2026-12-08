@@ -34,7 +34,7 @@ def sha256_file(path: Path) -> str:
 
 _SUPERVISOR_HOOK_EXIT_OLD = b'''        if ! kill -0 "$HOOK_PID" 2>/dev/null; then\n            wait "$HOOK_PID" 2>/dev/null; hook_rc=$?\n            if test "$ORIGINAL_AUTH" = true; then\n'''
 
-_SUPERVISOR_HOOK_EXIT_NEW = b'''        if ! kill -0 "$HOOK_PID" 2>/dev/null; then\n            wait "$HOOK_PID" 2>/dev/null; hook_rc=$?\n            # The hook can persist terminal=true and exit cleanly between this\n            # loop's status read and the process-liveness check. Re-read after\n            # wait so the normal terminal branch consumes the final state.\n            final_terminal=$(hook_bool terminal)\n            if test "$final_terminal" = true; then\n                log_event "hook exited after persisting terminal status; consuming final hook state"\n                continue\n            fi\n            if test "$ORIGINAL_AUTH" = true; then\n'''
+_SUPERVISOR_HOOK_EXIT_NEW = b'''        if ! kill -0 "$HOOK_PID" 2>/dev/null; then\n            wait "$HOOK_PID" 2>/dev/null; hook_rc=$?\n            HOOK_EXIT_RC=$hook_rc\n            HOOK_SNAPSHOT=$(cat "$HOOK_STATUS" 2>/dev/null || true)\n            # The hook can persist terminal=true and exit cleanly between this\n            # loop's status read and the process-liveness check. Re-read after\n            # wait so the normal terminal branch consumes the final state.\n            final_terminal=$(hook_bool terminal)\n            if test "$final_terminal" = true; then\n                log_event "hook exited after persisting terminal status; consuming final hook state"\n                continue\n            fi\n            if test "$ORIGINAL_AUTH" = true; then\n'''
 
 
 def _patch_supervisor_terminal_race(path: Path, payload: bytes) -> bytes:

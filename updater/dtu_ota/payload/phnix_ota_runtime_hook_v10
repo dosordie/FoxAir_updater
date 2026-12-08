@@ -319,7 +319,7 @@ disable 1
 break *0x1be6c
 disable 2
 break *0x1b434
-shell echo '{"phase":"resume-wait-mainboard","terminal":false}' > $STATUS
+shell echo '{"phase":"resume-wait-mainboard","terminal":false}' > $STATUS.new && mv $STATUS.new $STATUS
 continue
 EOF
 )
@@ -345,7 +345,7 @@ thbreak *0x1be6c
 commands 2
   silent
   printf "PHNIX post-parser pc=0x%x\n", \$pc
-  shell echo '{"phase":"c350","terminal":false,"c350_sent":true}' > $STATUS
+  shell echo '{"phase":"c350","terminal":false,"c350_sent":true}' > $STATUS.new && mv $STATUS.new $STATUS
   continue
 end
 break *0x1b434
@@ -356,13 +356,13 @@ commands 1
   set \$return_pc = \$pc
   set {char[512]} 0xa2160 = "$ESCAPED"
   shell touch $INJECTION_STARTED
-  shell echo '{"phase":"parser-injection","terminal":false,"armed":true,"active":false}' > $STATUS
+  shell echo '{"phase":"parser-injection","terminal":false,"armed":true,"active":false}' > $STATUS.new && mv $STATUS.new $STATUS
   set \$r0 = 0xa2160
   set \$lr = \$return_pc
   set \$pc = 0x193f8
   continue
 end
-shell echo '{"phase":"waiting-for-yield-loop","terminal":false}' > $STATUS
+shell echo '{"phase":"waiting-for-yield-loop","terminal":false}' > $STATUS.new && mv $STATUS.new $STATUS
 continue
 EOF
 )
@@ -372,11 +372,11 @@ EOF
 break *0x1f44c
 $YIELD_BREAK_CONDITION
 
-shell echo '{"phase":"waiting-for-yield-loop","terminal":false}' > $STATUS
+shell echo '{"phase":"waiting-for-yield-loop","terminal":false}' > $STATUS.new && mv $STATUS.new $STATUS
 continue
 printf "PHNIX yield pc=0x%x uart=%u step=%u\n", \$pc, *(unsigned char *)0xa0728, *(unsigned char *)0x1292fc
 if \$pc != 0x1f44c || *(unsigned char *)0xa0728 != 0 || *(unsigned char *)0x1292fc != 12
-  shell echo '{"phase":"precondition-rejected","terminal":true,"armed":false,"active":false,"recovery_required":false}' > $STATUS
+  shell echo '{"phase":"precondition-rejected","terminal":true,"armed":false,"active":false,"recovery_required":false}' > $STATUS.new && mv $STATUS.new $STATUS
   shell touch $SAFE_TO_CLEAN
   detach
   quit
@@ -385,7 +385,7 @@ disable 1
 set \$return_pc = \$pc
 set {char[512]} 0xa2160 = "$ESCAPED"
 shell touch $INJECTION_STARTED
-shell echo '{"phase":"parser-injection","terminal":false,"armed":true,"active":false}' > $STATUS
+shell echo '{"phase":"parser-injection","terminal":false,"armed":true,"active":false}' > $STATUS.new && mv $STATUS.new $STATUS
 set \$r0 = 0xa2160
 set \$lr = \$return_pc
 set \$pc = 0x193f8
@@ -393,12 +393,12 @@ break *0x1be6c
 continue
 printf "PHNIX post-parser pc=0x%x\n", \$pc
 if \$pc != 0x1be6c
-  shell echo '{"phase":"parser-rejected","terminal":true,"armed":false,"active":false,"c350_sent":false,"recovery_required":false}' > $STATUS
+  shell echo '{"phase":"parser-rejected","terminal":true,"armed":false,"active":false,"c350_sent":false,"recovery_required":false}' > $STATUS.new && mv $STATUS.new $STATUS
   shell $0 _restore-state --status $STATUS
   detach
   quit
 end
-shell echo '{"phase":"c350","terminal":false,"c350_sent":true}' > $STATUS
+shell echo '{"phase":"c350","terminal":false,"c350_sent":true}' > $STATUS.new && mv $STATUS.new $STATUS
 disable 2
 break *0x1b434
 continue
@@ -424,8 +424,11 @@ set \$resume_mode = $RESUME_MODE
 
 $START_TO_FIRST_C36E
 printf "PHNIX first-c36e pc=0x%x ssid=0x%x status=%u\n", \$pc, *(unsigned char *)(\$r0+1), *(unsigned char *)(\$r0+3)
+if \$pc == 0x1b434 && *(unsigned char *)(\$r0+1) == 0x63
+  eval "shell echo '%u %u' >> $STATUS.c36e", *(unsigned char *)(\$r0+3), *(unsigned char *)0x1292fc
+end
 if \$pc != 0x1b434 || *(unsigned char *)(\$r0+1) != 0x63
-  shell echo '{"phase":"c36e-rejected","terminal":true,"armed":false,"active":false,"c350_sent":true,"c36e_seen":true}' > $STATUS
+  shell echo '{"phase":"c36e-rejected","terminal":true,"armed":false,"active":false,"c350_sent":true,"c36e_seen":true}' > $STATUS.new && mv $STATUS.new $STATUS
   if \$resume_mode == 0
     shell $0 _restore-state --status $STATUS
   end
@@ -436,30 +439,30 @@ if \$resume_mode == 1
   # Re-attach may happen before C36E1 or after it. Any active OTA status 1..6
   # is safe to observe; the original PHNIX state machine remains authoritative.
   if *(unsigned char *)(\$r0+3) == 0 || *(unsigned char *)(\$r0+3) > 6
-    shell echo '{"phase":"resume-handshake-rejected","terminal":false,"recovery_required":true}' > $STATUS
+    shell echo '{"phase":"resume-handshake-rejected","terminal":false,"recovery_required":true}' > $STATUS.new && mv $STATUS.new $STATUS
     detach
     quit
   end
   set \$local_ota_active = 1
   shell touch $ORIGINAL_SERVICE_OWNS
-  shell echo '{"phase":"resume-observing","terminal":false,"armed":true,"active":true,"c36e_seen":true}' > $STATUS
+  shell echo '{"phase":"resume-observing","terminal":false,"armed":true,"active":true,"c36e_seen":true}' > $STATUS.new && mv $STATUS.new $STATUS
 else
   if *(unsigned char *)(\$r0+3) == 0
     set \$launcher_armed = 0
     shell $0 _restore-state --status $STATUS
-    shell echo '{"phase":"same-version","terminal":true,"c350_sent":true,"c36e_seen":true,"c36e_status":0,"ssid_match":true,"c357_sent":false,"c5a8_sent":false,"state_restored":true,"recovery_required":false}' > $STATUS
+    shell echo '{"phase":"same-version","terminal":true,"c350_sent":true,"c36e_seen":true,"c36e_status":0,"ssid_match":true,"c357_sent":false,"c5a8_sent":false,"state_restored":true,"recovery_required":false}' > $STATUS.new && mv $STATUS.new $STATUS
     detach
     quit
   end
   if *(unsigned char *)(\$r0+3) != 1
-    shell echo '{"phase":"c36e-rejected","terminal":true,"armed":false,"active":false,"c350_sent":true,"c36e_seen":true,"recovery_required":true}' > $STATUS
+    shell echo '{"phase":"c36e-rejected","terminal":true,"armed":false,"active":false,"c350_sent":true,"c36e_seen":true,"recovery_required":true}' > $STATUS.new && mv $STATUS.new $STATUS
     shell $0 _restore-state --status $STATUS
     detach
     quit
   end
   set \$local_ota_active = 1
   shell touch $ORIGINAL_SERVICE_OWNS
-  shell echo '{"phase":"accepted","terminal":false,"armed":true,"active":true,"c350_sent":true,"c36e_seen":true,"c36e_status":1}' > $STATUS
+  shell echo '{"phase":"accepted","terminal":false,"armed":true,"active":true,"c350_sent":true,"c36e_seen":true,"c36e_status":1}' > $STATUS.new && mv $STATUS.new $STATUS
 end
 break *0x1c898
 break *0x1c164
@@ -473,20 +476,24 @@ while \$local_ota_active == 1
   set \$ota_event_handled = 0
   continue
   printf "PHNIX ota-event pc=0x%x step=%u pending=%u\n", \$pc, *(unsigned char *)0x1292fc, \$terminal_pending
+  shell echo event >> $STATUS.gdb-events
   if \$pc == 0x1b434
     set \$ota_event_handled = 1
     printf "PHNIX later-c36e status=%u\n", *(unsigned char *)(\$r0+3)
+    if *(unsigned char *)(\$r0+1) == 0x63
+      eval "shell echo '%u %u' >> $STATUS.c36e", *(unsigned char *)(\$r0+3), *(unsigned char *)0x1292fc
+    end
   end
   if \$pc == 0x1c898
     set \$ota_event_handled = 1
     disable 4
-    shell echo '{"phase":"c357","terminal":false,"c350_sent":true,"c36e_seen":true,"c36e_status":1,"c357_sent":true}' > $STATUS
+    shell echo '{"phase":"c357","terminal":false,"c350_sent":true,"c36e_seen":true,"c36e_status":1,"c357_sent":true}' > $STATUS.new && mv $STATUS.new $STATUS
   end
   if \$pc == 0x1c164
     set \$ota_event_handled = 1
     disable 5
     shell touch $TRANSFER_STARTED
-    shell echo '{"phase":"c5a8","terminal":false,"c350_sent":true,"c36e_seen":true,"c36e_status":1,"c357_sent":true,"c5a8_sent":true}' > $STATUS
+    shell echo '{"phase":"c5a8","terminal":false,"c350_sent":true,"c36e_seen":true,"c36e_status":1,"c357_sent":true,"c5a8_sent":true}' > $STATUS.new && mv $STATUS.new $STATUS
   end
   if \$pc == 0x1ccf4
     set \$ota_event_handled = 1
@@ -502,14 +509,14 @@ while \$local_ota_active == 1
   if \$pc == 0x18db8
     set \$ota_event_handled = 1
     set \$terminal_pending = 1
-    shell echo '{"phase":"success-report","terminal":false}' > $STATUS
+    shell echo '{"phase":"success-report","terminal":false}' > $STATUS.new && mv $STATUS.new $STATUS
     set \$r0 = 0
     set \$pc = \$lr
   end
   if \$pc == 0x18e48
     set \$ota_event_handled = 1
     set \$terminal_pending = 2
-    shell echo '{"phase":"failure-report","terminal":false}' > $STATUS
+    shell echo '{"phase":"failure-report","terminal":false}' > $STATUS.new && mv $STATUS.new $STATUS
     set \$r0 = 0
     set \$pc = \$lr
   end
@@ -518,12 +525,12 @@ while \$local_ota_active == 1
     if (\$terminal_pending == 1 || \$resume_mode == 1) && *(unsigned char *)0x1292fc == 12
       set \$local_ota_active = 0
       set \$launcher_armed = 0
-      shell echo '{"phase":"success","terminal":true,"board_ota_step":12}' > $STATUS
+      shell echo '{"phase":"success","terminal":true,"board_ota_step":12}' > $STATUS.new && mv $STATUS.new $STATUS
       shell touch $SAFE_TO_CLEAN
       detach
       quit
     else
-      shell echo '{"phase":"invalid-success-boundary","terminal":false,"recovery_required":true}' > $STATUS
+      shell echo '{"phase":"invalid-success-boundary","terminal":false,"recovery_required":true}' > $STATUS.new && mv $STATUS.new $STATUS
       shell kill -STOP $PID
       detach
       quit
@@ -534,19 +541,19 @@ while \$local_ota_active == 1
     if (\$terminal_pending == 2 || \$resume_mode == 1) && *(unsigned char *)0x1292fc == 12
       set \$local_ota_active = 0
       set \$launcher_armed = 0
-      shell echo '{"phase":"failed","terminal":true,"board_ota_step":12}' > $STATUS
+      shell echo '{"phase":"failed","terminal":true,"board_ota_step":12}' > $STATUS.new && mv $STATUS.new $STATUS
       shell touch $SAFE_TO_CLEAN
       detach
       quit
     else
-      shell echo '{"phase":"invalid-failure-boundary","terminal":false,"recovery_required":true}' > $STATUS
+      shell echo '{"phase":"invalid-failure-boundary","terminal":false,"recovery_required":true}' > $STATUS.new && mv $STATUS.new $STATUS
       shell kill -STOP $PID
       detach
       quit
     end
   end
   if \$ota_event_handled == 0
-    shell echo '{"phase":"debugger-unexpected-stop","terminal":false,"recovery_required":true}' > $STATUS
+    shell echo '{"phase":"debugger-unexpected-stop","terminal":false,"recovery_required":true}' > $STATUS.new && mv $STATUS.new $STATUS
     shell kill -STOP $PID
     detach
     quit

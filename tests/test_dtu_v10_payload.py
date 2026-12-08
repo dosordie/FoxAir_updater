@@ -24,11 +24,10 @@ class V10PayloadTests(unittest.TestCase):
         self.assertNotIn("0x988fe", hook)
         self.assertNotIn("cancel-probe) cancel_probe_hook", hook)
 
-    def test_v12_hook_retains_validated_bytes(self):
-        # This commit adds a second hook without editing the original file.
+    def test_v12_hook_changes_are_reviewed_with_a_pinned_digest(self):
         source = (PAYLOAD / "phnix_ota_runtime_hook").read_bytes()
         self.assertEqual(hashlib.sha256(source).hexdigest(),
                          V12_HOOK_SHA256)
 
 
-V12_HOOK_SHA256 = "c11934d3e11be833558af82c50314776410ba57407c76e9207fd451cb774953e"
+V12_HOOK_SHA256 = "a6b81eb15a03c2efd152cf782fd05f5b7eeeaacd591c4eec7428242d6df81c4e"

@@ -743,7 +743,8 @@ class MainWindow(QMainWindow):
     def _done(self, op, code, output):
         self.busy = False
         self._buttons()
-        self._log(f"[Exit {code}]")
+        if op != "quiet-poll-result":
+            self._log(f"[Exit {code}]")
 
         if op == "ota-reattach":
             status = None

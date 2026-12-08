@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 import foxair_updater_operator_display as operator
 import foxair_updater_traffic as traffic
 from updater.common.adb_transport import AdbClient
+from updater.common.dtu_reboot import reboot_idle_dtu
 from updater.common.phnix_modem_info import PhnixModemInfo
 from updater.common.phnix_service_restart import restart_phnix_iot_service
 
@@ -37,6 +38,8 @@ class MainWindow(traffic.MainWindow):
     def __init__(self):
         self._restart_signals = RestartSignals()
         self._restart_signals.done.connect(self._restart_finished)
+        self._modem_reboot_signals = RestartSignals()
+        self._modem_reboot_signals.done.connect(self._modem_reboot_finished)
         super().__init__()
         self._update_window_title()
 
@@ -223,8 +226,46 @@ class MainWindow(traffic.MainWindow):
         insert_at += 1
         self.phnix_restart_btn = QPushButton("phnixIot4G neu starten")
         self.phnix_restart_btn.clicked.connect(self._restart_phnix_iot)
-        layout.insertWidget(insert_at, self.phnix_restart_btn)
+        row = QHBoxLayout()
+        row.addWidget(self.phnix_restart_btn)
+        self.modem_reboot_btn = QPushButton("LTE-Modem neu starten")
+        self.modem_reboot_btn.clicked.connect(self._reboot_modem)
+        row.addWidget(self.modem_reboot_btn)
+        layout.insertLayout(insert_at, row)
         return widget
+
+    def _reboot_modem(self):
+        if self.busy or getattr(self, "_runner_active", False):
+            return
+        adb_path = self._require_adb()
+        if not adb_path:
+            return
+        if QMessageBox.question(
+            self, "LTE-Modem neu starten",
+            "Nur das LTE-Modem wird neu gestartet. Die Wärmepumpe läuft weiter. "
+            "WarmLink und ADB sind vorübergehend offline. Jetzt neu starten?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        ) != QMessageBox.Yes:
+            return
+        env = self._process_env()
+        self.busy = True
+        self._buttons()
+
+        def work():
+            try:
+                message = reboot_idle_dtu(adb_path, env)
+            except Exception as error:
+                self._modem_reboot_signals.done.emit(False, str(error))
+            else:
+                self._modem_reboot_signals.done.emit(True, message)
+
+        threading.Thread(target=work, daemon=True, name="lte-modem-reboot").start()
+
+    def _modem_reboot_finished(self, success, message):
+        self.busy = False
+        self._buttons()
+        show = QMessageBox.information if success else QMessageBox.warning
+        show(self, "LTE-Modem neu starten", message)
 
     def _restart_phnix_iot(self):
         if self.busy:
@@ -481,6 +522,10 @@ class MainWindow(traffic.MainWindow):
             )
         if hasattr(self, "phnix_restart_btn"):
             self.phnix_restart_btn.setEnabled(not self.busy and self._adb_ready())
+        if hasattr(self, "modem_reboot_btn"):
+            self.modem_reboot_btn.setEnabled(
+                not self.busy and self._adb_ready() and not getattr(self, "_runner_active", False)
+            )
 
 
 def main():

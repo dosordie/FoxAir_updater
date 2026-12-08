@@ -50,9 +50,9 @@ json_bool() { sed -n "s/.*\"$1\":\(true\|false\).*/\1/p" "$PACKAGE" | head -n 1;
 status_string() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" "$STATUS" 2>/dev/null | head -n 1; }
 status_bool() { sed -n "s/.*\"$1\":\(true\|false\).*/\1/p" "$STATUS" 2>/dev/null | head -n 1; }
 status_number() { sed -n "s/.*\"$1\":\([0-9][0-9]*\).*/\1/p" "$STATUS" 2>/dev/null | head -n 1; }
-hook_string() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" "$HOOK_STATUS" 2>/dev/null | head -n 1; }
-hook_bool() { sed -n "s/.*\"$1\":\(true\|false\).*/\1/p" "$HOOK_STATUS" 2>/dev/null | head -n 1; }
-hook_number() { sed -n "s/.*\"$1\":\([0-9][0-9]*\).*/\1/p" "$HOOK_STATUS" 2>/dev/null | head -n 1; }
+hook_string() { printf '%s\n' "$HOOK_SNAPSHOT" | sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" | head -n 1; }
+hook_bool() { printf '%s\n' "$HOOK_SNAPSHOT" | sed -n "s/.*\"$1\":\(true\|false\).*/\1/p" | head -n 1; }
+hook_number() { printf '%s\n' "$HOOK_SNAPSHOT" | sed -n "s/.*\"$1\":\([0-9][0-9]*\).*/\1/p" | head -n 1; }
 
 rotate_log() {
     test -f "$LOG" || return 0
@@ -96,6 +96,7 @@ RESUME_BASELINE_OFFSET=0
 RECOVERY_DEADLINE_AT=0
 C5A8_STALL_LAST_OFFSET=0
 C5A8_STALL_ELAPSED=0
+C36E_INITIAL_STATUS=0 C36E_LAST_STATUS=0 C36E_EVENT_COUNT=0 C36E_DUPLICATE_COUNT=0
 RECOVERY_ERROR=
 
 load_status_state() {
@@ -129,14 +130,14 @@ write_status() {
     test "$STARTED_AT" != 0 || STARTED_AT=$now
     tmp=$STATUS.tmp.$$
     case "$SERVICE_PID" in ''|*[!0-9]*) SERVICE_PID=0 ;; esac
-    printf '{"schema":"%s","run_id":"%s","state":"%s","phase":"%s","terminal":%s,"progress":%s,"offset":%s,"length":%s,"transfer_started":%s,"original_service_authoritative":%s,"abort_allowed":%s,"recovery":"%s","recovery_attempts":%s,"resume_baseline_offset":%s,"recovery_deadline_at":%s,"reason":"%s","detail":"%s","result_type":"%s","runner_pid":%s,"hook_pid":%s,"service_pid":%s,"started_at":%s,"last_activity_at":%s,"updated_at":%s,"package_sha256":"%s","firmware_sha256":"%s","board_ota_step":%s,"c36e_seen":%s,"c36e_status":%s,"c350_sent":%s,"c357_sent":%s,"c5a8_sent":%s,"state_restored":%s,"service_restart_requested":%s,"service_restart_verified":%s,"mqtt_isolation_requested":%s,"mqtt_isolated":%s,"boot_id":"%s"}\n' \
+    printf '{"schema":"%s","run_id":"%s","state":"%s","phase":"%s","terminal":%s,"progress":%s,"offset":%s,"length":%s,"transfer_started":%s,"original_service_authoritative":%s,"abort_allowed":%s,"recovery":"%s","recovery_attempts":%s,"resume_baseline_offset":%s,"recovery_deadline_at":%s,"reason":"%s","detail":"%s","result_type":"%s","runner_pid":%s,"hook_pid":%s,"service_pid":%s,"started_at":%s,"last_activity_at":%s,"updated_at":%s,"package_sha256":"%s","firmware_sha256":"%s","board_ota_step":%s,"c36e_seen":%s,"c36e_status":%s,"c36e_initial_status":%s,"c36e_last_status":%s,"c36e_event_count":%s,"c36e_duplicate_count":%s,"c350_sent":%s,"c357_sent":%s,"c5a8_sent":%s,"state_restored":%s,"service_restart_requested":%s,"service_restart_verified":%s,"mqtt_isolation_requested":%s,"mqtt_isolated":%s,"boot_id":"%s","heartbeat_uptime":%s,"last_transfer_uptime":%s,"last_ota_uptime":%s,"last_gdb_uptime":%s,"completion_started_uptime":%s,"tracing_stop_since_uptime":%s,"board_success_confirmed":%s,"cleanup_confirmed":%s}\n' \
         "$SCHEMA" "$RUN_ID" "$state" "$phase" "$terminal" "$PROGRESS" "$OFFSET" "$LENGTH" \
         "$TRANSFER_STARTED" "$ORIGINAL_AUTH" "$ABORT_ALLOWED" "$RECOVERY" "$RECOVERY_ATTEMPTS" "$RESUME_BASELINE_OFFSET" "$RECOVERY_DEADLINE_AT" \
         "$(json_escape "$reason")" "$(json_escape "$detail")" "$RESULT_TYPE" "$$" "$HOOK_PID" "$SERVICE_PID" \
         "$STARTED_AT" "$now" "$now" "$PACKAGE_SHA" "$FIRMWARE_SHA" "$BOARD_STEP" "$C36E_SEEN" "$C36E_STATUS" \
-        "$C350_SENT" "$C357_SENT" "$C5A8_SENT" "$STATE_RESTORED" \
+        "$C36E_INITIAL_STATUS" "$C36E_LAST_STATUS" "$C36E_EVENT_COUNT" "$C36E_DUPLICATE_COUNT" "$C350_SENT" "$C357_SENT" "$C5A8_SENT" "$STATE_RESTORED" \
         "$SERVICE_RESTART_REQUESTED" "$SERVICE_RESTART_VERIFIED" "$MQTT_ISOLATION_REQUESTED" "$MQTT_ISOLATED" \
-        "$(json_escape "$BOOT_ID")" > "$tmp" || return 1
+        "$(json_escape "$BOOT_ID")" "${MONO_NOW:-0}" "${LAST_TRANSFER_UPTIME:-0}" "${LAST_OTA_UPTIME:-0}" "${LAST_GDB_UPTIME:-0}" "${FINALIZE_SINCE:-0}" "${TRACE_SINCE:-0}" "${BOARD_SUCCESS_CONFIRMED:-false}" "${CLEANUP_CONFIRMED:-false}" > "$tmp" || return 1
     mv "$tmp" "$STATUS" || return 1
 }
 
@@ -192,6 +193,10 @@ acquire_lock() {
         owner=$(cat "$LOCK/run_id" 2>/dev/null || true)
         owner_pid=$(cat "$LOCK/pid" 2>/dev/null || true)
         runner_identity "$owner_pid" "$owner" && return 20
+        return 21
+    fi
+    if test -d /tmp/foxair-dtu-reboot.lock; then
+        rmdir "$LOCK" 2>/dev/null || true
         return 21
     fi
     printf '%s\n' "$RUN_ID" > "$LOCK/run_id" || return 22
@@ -619,6 +624,7 @@ recover_after_hook_loss() {
             log_event "resume confirmed baseline=$RESUME_BASELINE_OFFSET offset=$OFFSET"
             return 0
         fi
+        HOOK_SNAPSHOT=$(cat "$HOOK_STATUS" 2>/dev/null || true)
         if test "$(hook_bool terminal)" = true; then
             RECOVERY=completed
             return 0
@@ -654,6 +660,78 @@ stop_http() {
             kill -TERM "$(basename "$proc")" 2>/dev/null || true ;;
         esac
     done
+}
+
+uptime_seconds() {
+    awk '{split($1,t,"."); print t[1]; exit}' /proc/uptime
+}
+
+observe_completion() {
+    MONO_NOW=$(uptime_seconds)
+    case "$MONO_NOW" in ''|*[!0-9]*) return 1 ;; esac
+    if test "$OFFSET" -gt "$MONO_LAST_OFFSET"; then
+        LAST_TRANSFER_UPTIME=$MONO_NOW
+        MONO_LAST_OFFSET=$OFFSET
+    fi
+    if test -r "$HOOK_STATUS.gdb-events"; then
+        n=$(wc -l < "$HOOK_STATUS.gdb-events" | tr -d ' ')
+        if test "$n" != "$GDB_EVENT_COUNT"; then
+            GDB_EVENT_COUNT=$n
+            LAST_GDB_UPTIME=$MONO_NOW
+            TRACE_SINCE=0
+        fi
+    fi
+    if test -r "$HOOK_STATUS.c36e"; then
+        events=$(wc -l < "$HOOK_STATUS.c36e" | tr -d ' ')
+        if test "$events" -gt "$C36E_EVENT_COUNT"; then
+            C36E_INITIAL_STATUS=$(awk 'NR==1 {print $1}' "$HOOK_STATUS.c36e")
+            C36E_DUPLICATE_COUNT=$(awk 'NR>1 && $1==p {n++} {p=$1} END {print n+0}' "$HOOK_STATUS.c36e")
+            read -r C36E_LAST_STATUS BOARD_STEP <<EOF
+$(tail -n 1 "$HOOK_STATUS.c36e")
+EOF
+            awk -v old="$C36E_EVENT_COUNT" -v now="$MONO_NOW" \
+                'NR>old {printf "index=%s status=%s board_step=%s observed_uptime=%s\n", NR, $1, $2, now}' \
+                "$HOOK_STATUS.c36e" >> "$RUN_DIR/c36e-events.log"
+            C36E_EVENT_COUNT=$events
+            C36E_STATUS=$C36E_LAST_STATUS C36E_SEEN=true LAST_OTA_UPTIME=$MONO_NOW LAST_GDB_UPTIME=$MONO_NOW
+            log_event "uptime=$MONO_NOW C36E=$C36E_STATUS board_step=$BOARD_STEP events=$events"
+        fi
+    fi
+
+    if test "$TRANSFER_STARTED" != true || test "$LENGTH" -le 0 || test "$OFFSET" -lt "$LENGTH"; then
+        test "${BOARD_SUCCESS_CONFIRMED:-false}" = true ||
+            test "$C36E_LAST_STATUS" = 3 || test "$C36E_LAST_STATUS" = 5 || return 0
+    fi
+    if test "$FINALIZE_SINCE" = 0; then
+        FINALIZE_SINCE=$MONO_NOW
+        log_event "uptime=$MONO_NOW monitoring board completion offset=$OFFSET length=$LENGTH"
+    fi
+    trace=$(awk '/^State:/ {s=$2} /^TracerPid:/ {t=$2} END {print s,t}' "/proc/$SERVICE_PID/status" 2>/dev/null)
+    if test "${LAST_TRACE_STATE:-}" != "$SERVICE_PID $trace"; then
+        LAST_TRACE_STATE="$SERVICE_PID $trace"
+        printf 'uptime=%s service_pid=%s state_tracer=%s gdb_event_count=%s\n' \
+            "$MONO_NOW" "$SERVICE_PID" "$trace" "$GDB_EVENT_COUNT" >> "$RUN_DIR/tracer-events.log"
+    fi
+    tracer_owner=$(cat "$HOOK_RUNTIME/gdbserver.pid" 2>/dev/null || true)
+    if test -n "$tracer_owner" && test "$trace" = "t $tracer_owner" &&
+       test "$(single_service_pid)" = "$SERVICE_PID"; then
+        identity=$(awk '{print $22}' "/proc/$SERVICE_PID/stat" 2>/dev/null):$(awk '{print $22}' "/proc/$tracer_owner/stat" 2>/dev/null)
+        case "$identity" in :*|*:) identity= ;; esac
+        if test -z "$identity" || test "$TRACE_IDENTITY" != "$SERVICE_PID:$tracer_owner:$identity" || test "$TRACE_SINCE" = 0; then
+            TRACE_IDENTITY=$SERVICE_PID:$tracer_owner:$identity
+            TRACE_SINCE=$MONO_NOW
+        elif test "$((MONO_NOW - TRACE_SINCE))" -ge 60; then
+            log_event "cooperative detach not verified; preserving the debugger, service and OTA state for diagnostics"
+            log_event "uptime=$MONO_NOW tracing stop pid=$SERVICE_PID tracer=$tracer_owner since=$TRACE_SINCE gdb_uptime=$LAST_GDB_UPTIME"
+            guarded_result recovery-required recovery-required 97 debugger_tracing_stalled "Debugger remained stopped after transfer. Manual recovery required; OTA data and lock retained."
+        fi
+    else
+        TRACE_SINCE=0
+    fi
+    if test "$((MONO_NOW - FINALIZE_SINCE))" -ge 900; then
+        log_event "uptime=$MONO_NOW completion timeout C36E=$C36E_STATUS board_step=$BOARD_STEP trace=$trace"
+        guarded_result recovery-required recovery-required 98 board_completion_timeout "Board completion or debugger cleanup could not be verified within 15 minutes. OTA data and lock retained."
+    fi
 }
 
 refresh_progress() {
@@ -725,7 +803,7 @@ run_action() {
             ;;
     esac
     start_http || terminal_result failed failed staging 82 local_http_failed "Local firmware HTTP staging verification failed."
-    rm -f "$HOOK_STATUS" "$ABORT"
+    rm -f "$HOOK_STATUS" "$HOOK_STATUS.c36e" "$HOOK_STATUS.gdb-events" "$ABORT"
     args="run --build-id $EXPECTED_BUILD --command $COMMAND --status $HOOK_STATUS --allow-publish 0023,0053,0083"
     test "$ISOLATE_MQTT" = true && args="$args --isolate-mqtt"
     "$SHELL_BIN" "$HOOK" $args >> "$HOOK_LOG" 2>&1 &
@@ -733,6 +811,9 @@ run_action() {
     printf '%s\n' "$HOOK_PID" > "$RUN_DIR/hook.pid"
     must_write_status running hook-started false "" "Runtime hook is a local child of the autonomous DTU supervisor."
     post_abort_logged=0
+    FINALIZE_SINCE=0 TRACE_SINCE=0 TRACE_IDENTITY='' GDB_EVENT_COUNT=0
+    MONO_NOW=0 MONO_LAST_OFFSET=0 LAST_TRANSFER_UPTIME=0 LAST_OTA_UPTIME=0 LAST_GDB_UPTIME=0
+    HOOK_EXIT_RC=''
     while :; do
         refresh_progress
         if mqtt_guard_active; then MQTT_ISOLATED=true; else MQTT_ISOLATED=false; fi
@@ -740,6 +821,7 @@ run_action() {
         if test -e "$HOOK_RUNTIME/transfer-started"; then
             TRANSFER_STARTED=true ORIGINAL_AUTH=true ABORT_ALLOWED=false C5A8_SENT=true
         fi
+        HOOK_SNAPSHOT=$(cat "$HOOK_STATUS" 2>/dev/null || true)
         phase=$(hook_string phase)
         terminal=$(hook_bool terminal)
         test -n "$phase" || phase=hook-starting
@@ -760,6 +842,7 @@ run_action() {
             success-report|failure-report) ORIGINAL_AUTH=true; ABORT_ALLOWED=false ;;
         esac
         step=$(hook_number board_ota_step); test -n "$step" && BOARD_STEP=$step
+        observe_completion || guarded_result recovery-required recovery-required 98 uptime_unavailable "Monotonic clock unavailable; OTA data and lock retained."
         restored=$(hook_bool state_restored); test -n "$restored" && STATE_RESTORED=$restored
         if test -f "$ABORT"; then
             if test "$ABORT_ALLOWED" = true; then
@@ -783,9 +866,43 @@ run_action() {
                     terminal_result same-version completed same-version 0 "" "Mainboard rejected the equal version safely; no firmware blocks were transferred."
                     ;;
                 success)
-                    test "$BOARD_STEP" = 12 || terminal_result recovery-required failed invalid-success-boundary 90 missing_step12 "Hook claimed success without board OTA step 12."
+                    test "$BOARD_STEP" = 12 || guarded_result recovery-required recovery-required 90 missing_step12 "Hook claimed success without board OTA step 12."
+                    BOARD_SUCCESS_CONFIRMED=true
+                    if kill -0 "$HOOK_PID" 2>/dev/null; then
+                        must_write_status running board-confirmed-cleanup false "" "Board success confirmed; waiting for debugger detach and cleanup."
+                        sleep 2
+                        continue
+                    fi
+                    if test -z "$HOOK_EXIT_RC"; then
+                        wait "$HOOK_PID" 2>/dev/null; HOOK_EXIT_RC=$?
+                    fi
+                    finished_pid=$(single_service_pid) || finished_pid=0
+                    test "$finished_pid" = "$SERVICE_PID" ||
+                        guarded_result recovery-required recovery-required 99 service_identity_changed "Board success confirmed; original service identity changed before cleanup confirmation."
+                    test "$(sha256sum "$SERVICE" | awk '{print toupper($1)}')" = "$EXPECTED_SERVICE" ||
+                        guarded_result recovery-required recovery-required 99 service_identity_changed "Board success confirmed; original service hash changed."
+                    service_state=$(awk '/^State:/ {s=$2} /^TracerPid:/ {t=$2} END {print s,t}' "/proc/$SERVICE_PID/status" 2>/dev/null)
+                    case "$service_state" in [RSDI]" 0") detached=true ;; *) detached=false ;; esac
+                    if test "$HOOK_EXIT_RC" != 0 || test "$detached" != true ||
+                       test -e "$HOOK_RUNTIME/run.active" || test -e "$HOOK_RUNTIME/gdb.pid" ||
+                       test -e "$HOOK_RUNTIME/gdbserver.pid" || mqtt_guard_active; then
+                        guarded_result recovery-required recovery-required 99 detach_unconfirmed "Board success confirmed; debugger detach or cleanup could not be verified."
+                    fi
+                    if ! test -f /data/phnixIot4G.tls-lab; then
+                        watchdogs=$(cat "$HOOK_RUNTIME/watchdogs.pids" 2>/dev/null || true)
+                        test -n "$watchdogs" || guarded_result recovery-required recovery-required 99 watchdogs_unconfirmed "Board success confirmed; watchdog identities are unavailable."
+                        for wd in $watchdogs; do
+                            wd_state=$(awk '/^State:/ {print $2}' "/proc/$wd/status" 2>/dev/null)
+                            case "$wd_state" in
+                                R|S|D|I) ;;
+                                *) guarded_result recovery-required recovery-required 99 watchdogs_unconfirmed "Board success confirmed; watchdog resume could not be verified." ;;
+                            esac
+                        done
+                    fi
+                    CLEANUP_CONFIRMED=true
+                    stop_http
                     PROGRESS=100
-                    terminal_result success completed success 0 "" "Mainboard success report and final step 12 were both confirmed."
+                    terminal_result success completed success 0 "" "Mainboard success, final step 12 and debugger detach were confirmed."
                     ;;
                 failed)
                     RECOVERY=required
@@ -871,6 +988,8 @@ classify_action() {
         loss_reason=reboot_detected
         loss_detail="DTU boot fingerprint changed while the runner was active."
     else
+        # A controlled guard already recorded the failure in this boot.
+        test "$(status_string phase)" = recovery-required && exit 0
         loss_phase=runner-lost
         loss_reason=runner_lost
         loss_detail="Runner process disappeared during the same DTU boot."
