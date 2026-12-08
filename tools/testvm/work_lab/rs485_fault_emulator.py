@@ -9,6 +9,45 @@ import selectors
 import time
 from pathlib import Path
 
+try:
+    from .serial_scheduler import WireScheduler
+except ImportError:  # standalone installed lab tool
+    try:
+        from serial_scheduler import WireScheduler
+    except ImportError:  # importlib-loaded test module from repository root
+        from tools.testvm.work_lab.serial_scheduler import WireScheduler
+
+
+class DtuFrameStream:
+    """Split fragmented/coalesced DTU requests without dropping trailing frames."""
+    def __init__(self):
+        self.pending = bytearray()
+
+    def feed(self, data):
+        self.pending.extend(data)
+        while len(self.pending) >= 8:
+            if self.pending[0] != 0x63 or self.pending[1] not in (3, 16):
+                del self.pending[0]
+                continue
+            # FC03 requests and generic FC10 acknowledgements are eight bytes.
+            if self.pending[1] == 3 or crc16_modbus(self.pending[:6]) == self.pending[6:8]:
+                size = 8
+            else:
+                size = (15 if self.pending[2:4] == b'\xc5\xa8' else 9) + self.pending[6]
+            if len(self.pending) < size:
+                return
+            frame = bytes(self.pending[:size])
+            del self.pending[:size]
+            if crc16_modbus(frame[:-2]) != frame[-2:]:
+                raise RuntimeError('invalid DTU UART frame CRC')
+            yield frame
+
+
+def matching_status_ack(frame, status):
+    return frame == frame_with_crc(
+        bytes.fromhex('63 10 c3 7b 00 02 04 00 63') + status.to_bytes(2, 'big')
+    )
+
 
 DEVICE_INFO_REQUEST = bytes.fromhex("63 03 07 d1 00 5a 9c fe")
 STATUS_HANDSHAKE_REQUEST = bytes.fromhex("63 03 00 06 00 01 6c 49")
@@ -113,6 +152,7 @@ def parse_args():
     )
     parser.add_argument("--firmware", help="firmware staged by the updater; loaded after C357")
     parser.add_argument("--board-version", default="0033", help="installed four-digit wire version")
+    parser.add_argument("--post-update-version-delay", type=float, default=3.0)
     parser.add_argument("--legacy-final-padding", action="store_true",
                         help="validate the V1.0 short final block with zero padding")
     parser.add_argument(
@@ -127,6 +167,10 @@ def parse_args():
         choices=("success", "c350-status0", "no-c350-status", "no-c357-status",
                  "no-block-ack", "wrong-block-ack", "wrong-ssid-ack", "drop-first-block-ack"),
     )
+    parser.add_argument("--uart-frame-gap", type=float, default=0.2)
+    parser.add_argument("--uart-status-gap", type=float, default=1.0,
+                        help="quiet gap before/after non-C371 frames; DTU accumulates reads at 200ms")
+    parser.add_argument("--uart-turnaround", type=float, default=0.04)
     parser.add_argument("--cancel-ack", action="store_true")
     return parser.parse_args()
 
@@ -183,7 +227,10 @@ def main():
     fd = os.open(args.peer, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
     selector = selectors.DefaultSelector()
     selector.register(fd, selectors.EVENT_READ)
-    pending = bytearray()
+    stream = DtuFrameStream()
+    wire = WireScheduler(gap=args.uart_frame_gap, turnaround=args.uart_turnaround)
+    phase_deadline = None
+    final_ack = None
     device_id_sent = False
     product_key_sent = False
     c350_done = False
@@ -200,6 +247,7 @@ def main():
     reconstructed = bytearray()
     completion_state = "transfer"
     last_c5a8_seen_at = None
+    post_version_report_at = None
     resume_last_block = resume.get("last_block_at")
     resume_stage = resume.get("resume_stage", "receiving")
     resume_interval = 1400.0 / 3 if args.resume_timing == "original" else 40.0
@@ -232,7 +280,43 @@ def main():
             f"staging={timing['staging_verify']:.0f}s "
             f"promotion-total={timing['status_visible'] + timing['promotion']:.0f}s\n"
         )
+        def send(payload, *, key=None, at=None):
+            priority = 0 if payload[2:4] == b'\xc3\x71' else 1
+            wire.enqueue(payload, priority=priority, key=key, at=at,
+                         separation=args.uart_frame_gap if priority == 0 else args.uart_status_gap)
+
         while True:
+            now = time.monotonic()
+            if phase_deadline is not None and now >= phase_deadline:
+                phase_deadline = None
+                if completion_state == 'staging-verification':
+                    send(C36E_STATUS_3, key='status3')
+                    completion_state = 'status3-queued'
+                elif completion_state == 'promotion-visible':
+                    transcript.write(f"{time.time():.6f} PHASE promotion-start duration={timing['promotion']:.0f}s\n")
+                    phase_deadline = now + timing['promotion']
+                    completion_state = 'promotion'
+                elif completion_state == 'promotion':
+                    send(C36E_STATUS_5, key='status5')
+                    completion_state = 'status5-queued'
+            sent = wire.flush(lambda payload: os.write(fd, payload))
+            if sent is not None:
+                to_app.write(sent.payload)
+                transcript.write(f"{time.time():.6f} BOARD -> DTU TX {sent.payload.hex(' ')}\n")
+                if completion_state == 'await-final-ack' and sent.payload == final_ack:
+                    completion_state = 'staging-verification'
+                    phase_deadline = time.monotonic() + timing['staging_verify']
+                    transcript.write(f"{time.time():.6f} PHASE staging-verification-start duration={timing['staging_verify']:.0f}s\n")
+                elif sent.payload == C36E_STATUS_3 and completion_state == 'status3-queued':
+                    completion_state = 'wait-status3-ack'
+                elif sent.payload == C36E_STATUS_5 and completion_state == 'status5-queued':
+                    completion_state = 'wait-status5-ack'
+            if post_version_report_at is not None and time.monotonic() >= post_version_report_at:
+                version_report = board_software_info_frame(args.board_version)
+                send(version_report)
+
+                transcript.write(f"{time.time():.6f} QUEUED BOARD -> DTU c544-post-update version={args.board_version} {version_report.hex(' ')}\n")
+                post_version_report_at = None
             if args.resume_timing != "off" and resume_last_block is not None:
                 idle = time.time() - resume_last_block
                 if resume_stage == "receiving" and idle >= resume_interval:
@@ -242,416 +326,389 @@ def main():
                     transcript.write(f"{time.time():.6f} RESUME interblock-timeout idle={idle:.3f}s staging-retained next_block={next_block}\n")
                 if resume_stage == "fallback" and idle >= 2 * resume_interval and product_key_sent:
                     frame = board_software_info_frame(args.board_version)
-                    os.write(fd, frame)
-                    to_app.write(frame)
+                    send(frame)
+
                     resume_stage = "c544-sent"
                     persist_resume()
-                    transcript.write(f"{time.time():.6f} BOARD -> DTU c544-resume-timeout idle={idle:.3f}s {frame.hex(' ')}\n")
-            for _, _ in selector.select(timeout=0.25):
+                    transcript.write(f"{time.time():.6f} QUEUED BOARD -> DTU c544-resume-timeout idle={idle:.3f}s {frame.hex(' ')}\n")
+            timeout = wire.timeout()
+            for deadline in (phase_deadline, post_version_report_at):
+                if deadline is not None:
+                    timeout = min(timeout, max(0, deadline - time.monotonic()))
+            for _, _ in selector.select(timeout=timeout):
                 try:
-                    # A C5A8 block is 183 bytes.  Capping reads at one frame
-                    # prevents multiple complete frames from remaining in
-                    # `pending` while both peers wait for the next C371 ACK.
-                    data = os.read(fd, 183)
+                    # The splitter retains fragmented tails and processes all
+                    # complete requests, including ACK + next block in one read.
+                    data = os.read(fd, 4096)
                 except BlockingIOError:
                     continue
                 if not data:
                     continue
                 from_app.write(data)
-                pending.extend(data)
                 transcript.write(f"{time.time():.6f} DTU -> BOARD {data.hex(' ')}\n")
-                if not device_id_sent and DEVICE_INFO_REQUEST in pending:
-                    board_data = DEVICE_ID + bytes(180 - len(DEVICE_ID))
-                    device_response = frame_with_crc(b"\x63\x03\xb4" + board_data)
-                    os.write(fd, device_response)
-                    to_app.write(device_response)
-                    transcript.write(
-                        f"{time.time():.6f} BOARD -> DTU device-id-response "
-                        f"len={len(device_response)}\n"
-                    )
-                    device_id_sent = True
-                    pending.clear()
-                elif device_id_sent and DEVICE_INFO_REQUEST in pending:
-                    # Cloud-originated and cyclic status reads use the same
-                    # FC03 request after initial board discovery.  Reply while
-                    # an OTA is active as the physical board would; this lets
-                    # tests observe whether phnixIot4G safely interleaves it.
-                    board_data = DEVICE_ID + bytes(180 - len(DEVICE_ID))
-                    device_response = frame_with_crc(b"\x63\x03\xb4" + board_data)
-                    os.write(fd, device_response)
-                    to_app.write(device_response)
-                    transcript.write(
-                        f"{time.time():.6f} BOARD -> DTU status-block-response "
-                        f"during={completion_state} len={len(device_response)}\n"
-                    )
-                    pending.clear()
-                elif device_id_sent and STATUS_HANDSHAKE_REQUEST in pending:
-                    # Register 0x0006 is a vendor command, not a conventional
-                    # holding-register value.  It triggers this unsolicited
-                    # FC10 ProductKey push and has no FC03 response frame.
-                    product_frame = frame_with_crc(
-                        b"\x63\x10\x00\xc8\x00\x10\x20" + PRODUCT_KEY
-                    )
-                    os.write(fd, product_frame)
-                    to_app.write(product_frame)
-                    transcript.write(
-                        f"{time.time():.6f} BOARD -> DTU product-key-frame "
-                        f"trigger=fc03-0006 len={len(product_frame)} "
-                        f"{product_frame.hex(' ')}\n"
-                    )
-                    product_key_sent = True
-                    pending.clear()
-                elif PRODUCT_KEY_ACK in pending:
-                    transcript.write(
-                        f"{time.time():.6f} DTU -> BOARD product-key-ack "
-                        f"{PRODUCT_KEY_ACK.hex(' ')}\n"
-                    )
-                    pending.clear()
-                elif SOFTWARE_INFO_REQUEST in pending:
-                    if args.resume_timing != "off" and resume_last_block is not None and resume_stage != "complete":
-                        transcript.write(f"{time.time():.6f} RESUME software-info-request deferred to timeout\n")
+                for packet in stream.feed(data):
+                    pending = bytearray(packet)
+                    if not device_id_sent and DEVICE_INFO_REQUEST in pending:
+                        board_data = DEVICE_ID + bytes(180 - len(DEVICE_ID))
+                        device_response = frame_with_crc(b"\x63\x03\xb4" + board_data)
+                        send(device_response)
+
+                        transcript.write(
+                            f"{time.time():.6f} QUEUED BOARD -> DTU device-id-response "
+                            f"len={len(device_response)}\n"
+                        )
+                        device_id_sent = True
                         pending.clear()
-                        continue
-                    # Real V3.3 boards use the FC03 read only as a trigger and
-                    # answer with a separate C544 FC10 software-info report.
-                    # phnixIot4G needs this report after restart to compare the
-                    # persisted target and schedule its C350/C357 resume path.
-                    software_frame = board_software_info_frame(args.board_version)
-                    os.write(fd, software_frame)
-                    to_app.write(software_frame)
-                    transcript.write(
-                        f"{time.time():.6f} BOARD -> DTU c544-software-info "
-                        f"softwareCode=82400644 version={args.board_version} "
-                        f"{software_frame.hex(' ')}\n"
-                    )
-                    pending.clear()
-                elif C544_STATUS_7 in pending:
-                    transcript.write(
-                        f"{time.time():.6f} DTU -> BOARD c37b-status-7 "
-                        f"{C544_STATUS_7.hex(' ')}\n"
-                    )
-                    os.write(fd, C544_STATUS_7_CONFIRM)
-                    to_app.write(C544_STATUS_7_CONFIRM)
-                    transcript.write(
-                        f"{time.time():.6f} BOARD -> DTU c37b-status-7-confirm "
-                        f"{C544_STATUS_7_CONFIRM.hex(' ')}\n"
-                    )
-                    pending.clear()
-                elif ((args.v33_ota_handshake or args.v33_full_transfer) and not c350_done
-                      and b"\x63\x10\xc3\x50" in pending):
-                    marker = pending.find(b"\x63\x10\xc3\x50")
-                    if marker:
-                        del pending[:marker]
-                    if len(pending) < 23:
-                        continue
-                    request = bytes(pending[:23])
-                    if request[6] != 14 or crc16_modbus(request[:-2]) != request[-2:]:
-                        raise RuntimeError("invalid C350 update offer")
-                    offered_ssid = int.from_bytes(request[7:9], "big")
-                    offered_code = request[9:17].decode("ascii")
-                    offered_version = request[17:21].decode("ascii")
-                    transcript.write(
-                        f"{time.time():.6f} PARSED c350 ssid={offered_ssid:04d} "
-                        f"softwareCode={offered_code} version={offered_version} "
-                        f"boardVersion={args.board_version}\n"
-                    )
-                    if args.fault_scenario == "no-c350-status":
-                        os.write(fd, C350_CONFIRM)
-                        to_app.write(C350_CONFIRM)
-                        transcript.write(f"{time.time():.6f} BOARD -> DTU c350-confirm-only; status deliberately omitted\n")
+                    elif device_id_sent and DEVICE_INFO_REQUEST in pending:
+                        # Cloud-originated and cyclic status reads use the same
+                        # FC03 request after initial board discovery.  Reply while
+                        # an OTA is active as the physical board would; this lets
+                        # tests observe whether phnixIot4G safely interleaves it.
+                        board_data = DEVICE_ID + bytes(180 - len(DEVICE_ID))
+                        device_response = frame_with_crc(b"\x63\x03\xb4" + board_data)
+                        send(device_response)
+
+                        transcript.write(
+                            f"{time.time():.6f} QUEUED BOARD -> DTU status-block-response "
+                            f"during={completion_state} len={len(device_response)}\n"
+                        )
+                        pending.clear()
+                    elif device_id_sent and STATUS_HANDSHAKE_REQUEST in pending:
+                        # Register 0x0006 is a vendor command, not a conventional
+                        # holding-register value.  It triggers this unsolicited
+                        # FC10 ProductKey push and has no FC03 response frame.
+                        product_frame = frame_with_crc(
+                            b"\x63\x10\x00\xc8\x00\x10\x20" + PRODUCT_KEY
+                        )
+                        send(product_frame)
+
+                        transcript.write(
+                            f"{time.time():.6f} QUEUED BOARD -> DTU product-key-frame "
+                            f"trigger=fc03-0006 len={len(product_frame)} "
+                            f"{product_frame.hex(' ')}\n"
+                        )
+                        product_key_sent = True
+                        pending.clear()
+                    elif PRODUCT_KEY_ACK in pending:
+                        transcript.write(
+                            f"{time.time():.6f} DTU -> BOARD product-key-ack "
+                            f"{PRODUCT_KEY_ACK.hex(' ')}\n"
+                        )
+                        pending.clear()
+                    elif SOFTWARE_INFO_REQUEST in pending:
+                        if args.resume_timing != "off" and resume_last_block is not None and resume_stage != "complete":
+                            transcript.write(f"{time.time():.6f} RESUME software-info-request deferred to timeout\n")
+                            pending.clear()
+                            continue
+                        # Real V3.3 boards use the FC03 read only as a trigger and
+                        # answer with a separate C544 FC10 software-info report.
+                        # phnixIot4G needs this report after restart to compare the
+                        # persisted target and schedule its C350/C357 resume path.
+                        software_frame = board_software_info_frame(args.board_version)
+                        send(software_frame)
+
+                        transcript.write(
+                            f"{time.time():.6f} QUEUED BOARD -> DTU c544-software-info "
+                            f"softwareCode=82400644 version={args.board_version} "
+                            f"{software_frame.hex(' ')}\n"
+                        )
+                        pending.clear()
+                    elif C544_STATUS_7 in pending:
+                        transcript.write(
+                            f"{time.time():.6f} DTU -> BOARD c37b-status-7 "
+                            f"{C544_STATUS_7.hex(' ')}\n"
+                        )
+                        send(C544_STATUS_7_CONFIRM)
+
+                        transcript.write(
+                            f"{time.time():.6f} QUEUED BOARD -> DTU c37b-status-7-confirm "
+                            f"{C544_STATUS_7_CONFIRM.hex(' ')}\n"
+                        )
+                        pending.clear()
+                    elif ((args.v33_ota_handshake or args.v33_full_transfer) and not c350_done
+                          and b"\x63\x10\xc3\x50" in pending):
+                        marker = pending.find(b"\x63\x10\xc3\x50")
+                        if marker:
+                            del pending[:marker]
+                        if len(pending) < 23:
+                            continue
+                        request = bytes(pending[:23])
+                        if request[6] != 14 or crc16_modbus(request[:-2]) != request[-2:]:
+                            raise RuntimeError("invalid C350 update offer")
+                        offered_ssid = int.from_bytes(request[7:9], "big")
+                        offered_code = request[9:17].decode("ascii")
+                        offered_version = request[17:21].decode("ascii")
+                        transcript.write(
+                            f"{time.time():.6f} PARSED c350 ssid={offered_ssid:04d} "
+                            f"softwareCode={offered_code} version={offered_version} "
+                            f"boardVersion={args.board_version}\n"
+                        )
+                        if args.fault_scenario == "no-c350-status":
+                            send(C350_CONFIRM)
+
+                            transcript.write(f"{time.time():.6f} QUEUED BOARD -> DTU c350-confirm-only; status deliberately omitted\n")
+                            c350_done = True
+                            pending.clear()
+                            continue
+                        status_frame = C36E_STATUS_1
+                        status_label = "c36e-status-1-block-168"
+                        if args.fault_scenario == "c350-status0" or offered_version == args.board_version:
+                            status_frame = frame_with_crc(bytes.fromhex("63 10 C3 6E 00 02 04 00 63 00 00"))
+                            status_label = "c36e-status-0"
+                        for label, response in (
+                            ("c350-minimal-confirm", C350_CONFIRM),
+                            (status_label, status_frame),
+                        ):
+                            send(response)
+
+                            transcript.write(
+                                f"{time.time():.6f} QUEUED BOARD -> DTU {label} {response.hex(' ')}\n"
+                            )
+                            # The original UART receive path treats one read as one
+                            # Modbus frame; keep replies out of the same PTY read.
+
                         c350_done = True
                         pending.clear()
-                        continue
-                    status_frame = C36E_STATUS_1
-                    status_label = "c36e-status-1-block-168"
-                    if args.fault_scenario == "c350-status0" or offered_version == args.board_version:
-                        status_frame = frame_with_crc(bytes.fromhex("63 10 C3 6E 00 02 04 00 63 00 00"))
-                        status_label = "c36e-status-0"
-                    for label, response in (
-                        ("c350-minimal-confirm", C350_CONFIRM),
-                        (status_label, status_frame),
-                    ):
-                        os.write(fd, response)
-                        to_app.write(response)
+                    elif ((args.v33_ota_handshake or args.v33_full_transfer) and c350_done
+                          and not c357_done and b"\x63\x10\xc3\x57" in pending):
+                        marker = pending.find(b"\x63\x10\xc3\x57")
+                        if marker:
+                            del pending[:marker]
+                        if len(pending) < 47:
+                            continue
+                        request = bytes(pending[:47])
+                        if request[6] != 38 or crc16_modbus(request[:-2]) != request[-2:]:
+                            raise RuntimeError("invalid C357 firmware metadata")
+                        offered_size = int.from_bytes(request[9:13], "big")
+                        offered_md5 = request[13:45].decode("ascii").lower()
+                        expected_firmware = resolve_staged_firmware(
+                            args.firmware, offered_size, offered_md5,
+                        )
+                        actual_md5 = hashlib.md5(expected_firmware).hexdigest()
+                        if len(expected_firmware) != offered_size or actual_md5 != offered_md5:
+                            raise RuntimeError(
+                                f"staged firmware differs from C357: size={len(expected_firmware)}/{offered_size} "
+                                f"md5={actual_md5}/{offered_md5}"
+                            )
+                        total_blocks = (offered_size + 167) // 168
+                        if next_block > total_blocks:
+                            raise RuntimeError(f"persisted block {next_block} exceeds total {total_blocks}")
+                        reconstructed = bytearray(expected_firmware[:(next_block - 1) * 168])
                         transcript.write(
-                            f"{time.time():.6f} BOARD -> DTU {label} {response.hex(' ')}\n"
+                            f"{time.time():.6f} PARSED c357 size={offered_size} md5={offered_md5} "
+                            f"blocks={total_blocks}\n"
                         )
-                        # The original UART receive path treats one read as one
-                        # Modbus frame; keep replies out of the same PTY read.
-                        time.sleep(1.0)
-                    c350_done = True
-                    pending.clear()
-                elif ((args.v33_ota_handshake or args.v33_full_transfer) and c350_done
-                      and not c357_done and b"\x63\x10\xc3\x57" in pending):
-                    marker = pending.find(b"\x63\x10\xc3\x57")
-                    if marker:
-                        del pending[:marker]
-                    if len(pending) < 47:
-                        continue
-                    request = bytes(pending[:47])
-                    if request[6] != 38 or crc16_modbus(request[:-2]) != request[-2:]:
-                        raise RuntimeError("invalid C357 firmware metadata")
-                    offered_size = int.from_bytes(request[9:13], "big")
-                    offered_md5 = request[13:45].decode("ascii").lower()
-                    expected_firmware = resolve_staged_firmware(
-                        args.firmware, offered_size, offered_md5,
-                    )
-                    actual_md5 = hashlib.md5(expected_firmware).hexdigest()
-                    if len(expected_firmware) != offered_size or actual_md5 != offered_md5:
-                        raise RuntimeError(
-                            f"staged firmware differs from C357: size={len(expected_firmware)}/{offered_size} "
-                            f"md5={actual_md5}/{offered_md5}"
-                        )
-                    total_blocks = (offered_size + 167) // 168
-                    if next_block > total_blocks:
-                        raise RuntimeError(f"persisted block {next_block} exceeds total {total_blocks}")
-                    reconstructed = bytearray(expected_firmware[:(next_block - 1) * 168])
-                    transcript.write(
-                        f"{time.time():.6f} PARSED c357 size={offered_size} md5={offered_md5} "
-                        f"blocks={total_blocks}\n"
-                    )
-                    if args.fault_scenario == "no-c357-status":
-                        os.write(fd, C357_CONFIRM)
-                        to_app.write(C357_CONFIRM)
-                        transcript.write(f"{time.time():.6f} BOARD -> DTU c357-confirm-only; status deliberately omitted\n")
+                        if args.fault_scenario == "no-c357-status":
+                            send(C357_CONFIRM)
+
+                            transcript.write(f"{time.time():.6f} QUEUED BOARD -> DTU c357-confirm-only; status deliberately omitted\n")
+                            c357_done = True
+                            pending.clear()
+                            continue
+                        for label, response in (
+                            ("c357-minimal-confirm", C357_CONFIRM),
+                            ("c36e-status-2-block-168", C36E_STATUS_2),
+                        ):
+                            send(response)
+
+                            transcript.write(
+                                f"{time.time():.6f} QUEUED BOARD -> DTU {label} {response.hex(' ')}\n"
+                            )
+
                         c357_done = True
                         pending.clear()
-                        continue
-                    for label, response in (
-                        ("c357-minimal-confirm", C357_CONFIRM),
-                        ("c36e-status-2-block-168", C36E_STATUS_2),
-                    ):
-                        os.write(fd, response)
-                        to_app.write(response)
-                        transcript.write(
-                            f"{time.time():.6f} BOARD -> DTU {label} {response.hex(' ')}\n"
-                        )
-                        time.sleep(1.0)
-                    c357_done = True
-                    pending.clear()
-                elif args.cancel_ack and b"\x63\x10\xc3\x6a" in pending:
-                    cancel = frame_with_crc(bytes.fromhex("63 10 C3 6C 00 02 04 00 63 00 01"))
-                    os.write(fd, cancel)
-                    to_app.write(cancel)
-                    transcript.write(f"{time.time():.6f} BOARD -> DTU c36c-cancel-ack {cancel.hex(' ')}\n")
-                    pending.clear()
-                elif completion_state in {"wait-status3-ack", "wait-status5-ack"} and b"\x63\x10\xc3\x7b" in pending:
-                    transcript.write(
-                        f"{time.time():.6f} DTU -> BOARD c37b-status-ack "
-                        f"for={completion_state} {pending.hex(' ')}\n"
-                    )
-                    pending.clear()
-                    if completion_state == "wait-status3-ack":
-                        # Keep Status 3 visible for at least one 2-second host
-                        # poll before promotion begins.
-                        time.sleep(timing["status_visible"])
-                        transcript.write(
-                            f"{time.time():.6f} PHASE promotion-start "
-                            f"duration={timing['promotion']:.0f}s\n"
-                        )
-                        time.sleep(timing["promotion"])
-                        os.write(fd, C36E_STATUS_5)
-                        to_app.write(C36E_STATUS_5)
-                        transcript.write(
-                            f"{time.time():.6f} BOARD -> DTU c36e-status-5 "
-                            f"{C36E_STATUS_5.hex(' ')}\n"
-                        )
-                        completion_state = "wait-status5-ack"
-                    else:
-                        completion_state = "complete"
-                        transcript.write(
-                            f"{time.time():.6f} VERIFIED promotion status=5 acked; "
-                            "staging-md5=ok copy=simulated target-md5=ok commit=simulated\n"
-                        )
-                elif args.v33_full_transfer and c357_done:
-                    marker = pending.find(b"\x63\x10\xc5\xa8")
-                    if marker < 0:
-                        if len(pending) > 8192:
-                            del pending[:-3]
-                        continue
-                    if marker:
-                        del pending[:marker]
-                    if len(pending) < 7:
-                        continue
-                    block_size = pending[6]
-                    frame_len = 13 + block_size + 2
-                    if len(pending) < frame_len:
-                        continue
-                    frame = bytes(pending[:frame_len])
-                    del pending[:frame_len]
-                    if crc16_modbus(frame[:-2]) != frame[-2:]:
-                        raise RuntimeError(f"bad C5A8 CRC at block {next_block}")
-                    ssid = int.from_bytes(frame[7:9], "big")
-                    total = int.from_bytes(frame[9:11], "big")
-                    block = int.from_bytes(frame[11:13], "big")
-                    padding = b"\0" if args.legacy_final_padding else b"\xff"
-                    if args.legacy_final_padding:
-                        count = int.from_bytes(frame[4:6], "big")
-                        short_final = block == total_blocks and len(expected_firmware) % 168
-                        if count != (0x54 if short_final else 0x57):
-                            raise RuntimeError(f"bad V1.0 C5A8 register count at block {block}")
-                    if completion_state in {"wait-status3-ack", "wait-status5-ack"}:
-                        # A restarted phnixIot4G may reload its last durable
-                        # 64-KiB OTA_INFO checkpoint after the board has
-                        # already accepted the final block.  A physical board
-                        # remains responsive here: it validates and ACKs the
-                        # replayed C5A8 range without appending it a second
-                        # time.  Previously the lab only accepted a replay of
-                        # the final block, so a rollback to 0x40000 killed the
-                        # board emulator at the completion boundary and left
-                        # the runner looking permanently stuck at 99 percent.
-                        replay_payload = frame[13:13 + block_size]
-                        retry_ack_b, retry_ack = completion_replay_ack(
-                            ssid=ssid, total=total, block=block,
-                            block_size=block_size, total_blocks=total_blocks,
-                            payload=replay_payload, firmware=expected_firmware, padding=padding,
-                        )
-                        os.write(fd, retry_ack)
-                        to_app.write(retry_ack)
-                        transcript.write(
-                            f"{time.time():.6f} BOARD -> DTU c371-ack completion-replay "
-                            f"block={block}/{total} ackB={retry_ack_b} "
-                            f"offset_unchanged={(next_block - 1) * 168}\n"
-                        )
-                        if block != total_blocks:
+                    elif args.cancel_ack and b"\x63\x10\xc3\x6a" in pending:
+                        cancel = frame_with_crc(bytes.fromhex("63 10 C3 6C 00 02 04 00 63 00 01"))
+                        send(cancel)
+
+                        transcript.write(f"{time.time():.6f} QUEUED BOARD -> DTU c36c-cancel-ack {cancel.hex(' ')}\n")
+                        pending.clear()
+                    elif b"\x63\x10\xc3\x7b" in pending:
+                        expected_status = 3 if completion_state == 'wait-status3-ack' else 5
+                        if completion_state not in {'wait-status3-ack', 'wait-status5-ack'} or not matching_status_ack(bytes(pending), expected_status):
+                            transcript.write(f"{time.time():.6f} IGNORED c37b wrong phase/status/SSID/CRC for={completion_state}\n")
                             continue
-                        retry_status = (
-                            C36E_STATUS_3 if completion_state == "wait-status3-ack"
-                            else C36E_STATUS_5
-                        )
-                        time.sleep(timing["staging_verify"])
-                        os.write(fd, retry_status)
-                        to_app.write(retry_status)
-                        transcript.write(
-                            f"{time.time():.6f} BOARD -> DTU "
-                            f"c36e-status-{'3' if completion_state == 'wait-status3-ack' else '5'} retry "
-                            f"{retry_status.hex(' ')}\n"
-                        )
-                        continue
-                    if (
-                        args.fault_scenario in {"success", "drop-first-block-ack"}
-                        and (ssid, total, block_size) == (0x63, total_blocks, 168)
-                        and block == next_block - 1
-                    ):
-                        # The original service can repeat the most recently
-                        # confirmed block when it has not consumed C371 before
-                        # its retry tick. A physical board simply repeats the
-                        # same ACK. Revalidate the bytes, but do not append or
-                        # advance the persisted offset a second time.
-                        duplicate_payload = frame[13:13 + block_size]
-                        duplicate_start = (block - 1) * block_size
-                        duplicate_expected = expected_firmware[
-                            duplicate_start:duplicate_start + block_size
-                        ]
-                        duplicate_padded = duplicate_expected + padding * (
-                            block_size - len(duplicate_expected)
-                        )
-                        if duplicate_payload != duplicate_padded:
-                            raise RuntimeError(
-                                f"firmware mismatch in repeated block {block}"
+                        transcript.write(f"{time.time():.6f} DTU -> BOARD c37b-status-ack for={completion_state} {pending.hex(' ')}\n")
+                        wire.cancel(f'status{expected_status}')
+                        if expected_status == 3:
+                            phase_deadline = time.monotonic() + timing['status_visible']
+                            completion_state = 'promotion-visible'
+                        else:
+                            completion_state = 'complete'
+                            resume_stage = 'complete'
+                            persist_resume()
+                            args.board_version = offered_version
+                            if args.post_update_version_delay >= 0:
+                                post_version_report_at = time.monotonic() + args.post_update_version_delay
+                            transcript.write(f"{time.time():.6f} VERIFIED promotion status=5 acked; staging-md5=ok copy=simulated target-md5=ok commit=simulated\n")
+                    elif args.v33_full_transfer and c357_done:
+                        marker = pending.find(b"\x63\x10\xc5\xa8")
+                        if marker < 0:
+                            if len(pending) > 8192:
+                                del pending[:-3]
+                            continue
+                        if marker:
+                            del pending[:marker]
+                        if len(pending) < 7:
+                            continue
+                        block_size = pending[6]
+                        frame_len = 13 + block_size + 2
+                        if len(pending) < frame_len:
+                            continue
+                        frame = bytes(pending[:frame_len])
+                        del pending[:frame_len]
+                        if crc16_modbus(frame[:-2]) != frame[-2:]:
+                            raise RuntimeError(f"bad C5A8 CRC at block {next_block}")
+                        ssid = int.from_bytes(frame[7:9], "big")
+                        total = int.from_bytes(frame[9:11], "big")
+                        block = int.from_bytes(frame[11:13], "big")
+                        padding = b"\0" if args.legacy_final_padding else b"\xff"
+                        if args.legacy_final_padding:
+                            count = int.from_bytes(frame[4:6], "big")
+                            short_final = block == total_blocks and len(expected_firmware) % 168
+                            if count != (0x54 if short_final else 0x57):
+                                raise RuntimeError(f"bad V1.0 C5A8 register count at block {block}")
+                        if completion_state != "transfer":
+                            # A restarted phnixIot4G may reload its last durable
+                            # 64-KiB OTA_INFO checkpoint after the board has
+                            # already accepted the final block.  A physical board
+                            # remains responsive here: it validates and ACKs the
+                            # replayed C5A8 range without appending it a second
+                            # time.  Previously the lab only accepted a replay of
+                            # the final block, so a rollback to 0x40000 killed the
+                            # board emulator at the completion boundary and left
+                            # the runner looking permanently stuck at 99 percent.
+                            replay_payload = frame[13:13 + block_size]
+                            retry_ack_b, retry_ack = completion_replay_ack(
+                                ssid=ssid, total=total, block=block,
+                                block_size=block_size, total_blocks=total_blocks,
+                                payload=replay_payload, firmware=expected_firmware, padding=padding,
                             )
-                        duplicate_ack_b = 2 if block == total else 1
-                        duplicate_ack = frame_with_crc(
-                            b"\x63\x10\xc3\x71\x00\x04\x08\x00\x63\x00\x01"
-                            + duplicate_ack_b.to_bytes(2, "big")
-                            + block.to_bytes(2, "big")
+                            send(retry_ack)
+
+                            transcript.write(
+                                f"{time.time():.6f} QUEUED BOARD -> DTU c371-ack completion-replay "
+                                f"block={block}/{total} ackB={retry_ack_b} "
+                                f"offset_unchanged={(next_block - 1) * 168}\n"
+                            )
+                            if block != total_blocks:
+                                continue
+                            if completion_state in {'wait-status3-ack', 'wait-status5-ack'}:
+                                status = 3 if completion_state == 'wait-status3-ack' else 5
+                                send(C36E_STATUS_3 if status == 3 else C36E_STATUS_5,
+                                     key=f'status{status}', at=time.monotonic() + timing['staging_verify'])
+                            continue
+                        if (
+                            args.fault_scenario in {"success", "drop-first-block-ack"}
+                            and (ssid, total, block_size) == (0x63, total_blocks, 168)
+                            and block == next_block - 1
+                        ):
+                            # The original service can repeat the most recently
+                            # confirmed block when it has not consumed C371 before
+                            # its retry tick. A physical board simply repeats the
+                            # same ACK. Revalidate the bytes, but do not append or
+                            # advance the persisted offset a second time.
+                            duplicate_payload = frame[13:13 + block_size]
+                            duplicate_start = (block - 1) * block_size
+                            duplicate_expected = expected_firmware[
+                                duplicate_start:duplicate_start + block_size
+                            ]
+                            duplicate_padded = duplicate_expected + padding * (
+                                block_size - len(duplicate_expected)
+                            )
+                            if duplicate_payload != duplicate_padded:
+                                raise RuntimeError(
+                                    f"firmware mismatch in repeated block {block}"
+                                )
+                            duplicate_ack_b = 2 if block == total else 1
+                            duplicate_ack = frame_with_crc(
+                                b"\x63\x10\xc3\x71\x00\x04\x08\x00\x63\x00\x01"
+                                + duplicate_ack_b.to_bytes(2, "big")
+                                + block.to_bytes(2, "big")
+                            )
+                            send(duplicate_ack)
+                            resume_last_block = time.time()
+                            resume_stage = "receiving"
+                            persist_resume()
+
+                            transcript.write(
+                                f"{time.time():.6f} QUEUED BOARD -> DTU c371-ack repeated "
+                                f"block={block}/{total} ackB={duplicate_ack_b} "
+                                f"expected_next={next_block} offset_unchanged="
+                                f"{(next_block - 1) * 168}\n"
+                            )
+                            continue
+                        if (ssid, total, block, block_size) != (0x63, total_blocks, next_block, 168):
+                            raise RuntimeError(
+                                f"bad C5A8 header: ssid={ssid} total={total} block={block} "
+                                f"size={block_size} expected_block={next_block}"
+                            )
+                        payload = frame[13:13 + block_size]
+                        start = (block - 1) * block_size
+                        expected = expected_firmware[start:start + block_size]
+                        expected_padded = expected + padding * (block_size - len(expected))
+                        if payload != expected_padded:
+                            raise RuntimeError(f"firmware mismatch at block {block}")
+                        reconstructed.extend(payload[:len(expected)])
+                        # The board emits ackB=2 for the final block. Sending it
+                        # does not prove that the DTU worker accepted it or
+                        # advanced its own durable offset: observe that separately.
+                        first_block_seen += 1 if block == 1 else 0
+                        if args.fault_scenario == "no-block-ack":
+                            transcript.write(f"{time.time():.6f} FAULT no ACK for block={block}\n")
+                            pending.clear()
+                            continue
+                        if args.fault_scenario == "drop-first-block-ack" and block == 1 and first_block_seen == 1:
+                            transcript.write(f"{time.time():.6f} FAULT first ACK for block=1 dropped\n")
+                            pending.clear()
+                            continue
+                        ack_b = 2 if block == total else 1
+                        ack_block = block
+                        ack_ssid = 0x63
+                        if args.fault_scenario == "wrong-block-ack":
+                            ack_block = block + 1
+                        if args.fault_scenario == "wrong-ssid-ack":
+                            ack_ssid = 0x64
+                        ack_data = (
+                            b"\x63\x10\xc3\x71\x00\x04\x08" + ack_ssid.to_bytes(2, "big") + b"\x00\x01"
+                            + ack_b.to_bytes(2, "big") + ack_block.to_bytes(2, "big")
                         )
-                        os.write(fd, duplicate_ack)
+                        ack = frame_with_crc(ack_data)
+                        block_seen_at = time.monotonic()
+                        ack_at = block_seen_at
+                        if last_c5a8_seen_at is not None:
+                            ack_at = max(ack_at, last_c5a8_seen_at + timing['minimum_block_period'])
+                        last_c5a8_seen_at = ack_at
+                        if block == total:
+                            final_ack = ack
+                            completion_state = 'await-final-ack'
+                        send(ack, at=ack_at)
+                        next_block = block + 1
                         resume_last_block = time.time()
-                        resume_stage = "receiving"
+                        resume_stage = "complete" if block == total else "receiving"
                         persist_resume()
-                        to_app.write(duplicate_ack)
-                        transcript.write(
-                            f"{time.time():.6f} BOARD -> DTU c371-ack repeated "
-                            f"block={block}/{total} ackB={duplicate_ack_b} "
-                            f"expected_next={next_block} offset_unchanged="
-                            f"{(next_block - 1) * 168}\n"
-                        )
-                        continue
-                    if (ssid, total, block, block_size) != (0x63, total_blocks, next_block, 168):
-                        raise RuntimeError(
-                            f"bad C5A8 header: ssid={ssid} total={total} block={block} "
-                            f"size={block_size} expected_block={next_block}"
-                        )
-                    payload = frame[13:13 + block_size]
-                    start = (block - 1) * block_size
-                    expected = expected_firmware[start:start + block_size]
-                    expected_padded = expected + padding * (block_size - len(expected))
-                    if payload != expected_padded:
-                        raise RuntimeError(f"firmware mismatch at block {block}")
-                    reconstructed.extend(payload[:len(expected)])
-                    # The original normal acceptance path uses ackB=1 even for
-                    # the short final block. This advances 287448 by the full
-                    # negotiated 168 bytes to the persisted EOF offset 287616.
-                    first_block_seen += 1 if block == 1 else 0
-                    if args.fault_scenario == "no-block-ack":
-                        transcript.write(f"{time.time():.6f} FAULT no ACK for block={block}\n")
-                        pending.clear()
-                        continue
-                    if args.fault_scenario == "drop-first-block-ack" and block == 1 and first_block_seen == 1:
-                        transcript.write(f"{time.time():.6f} FAULT first ACK for block=1 dropped\n")
-                        pending.clear()
-                        continue
-                    ack_b = 2 if block == total else 1
-                    ack_block = block
-                    ack_ssid = 0x63
-                    if args.fault_scenario == "wrong-block-ack":
-                        ack_block = block + 1
-                    if args.fault_scenario == "wrong-ssid-ack":
-                        ack_ssid = 0x64
-                    ack_data = (
-                        b"\x63\x10\xc3\x71\x00\x04\x08" + ack_ssid.to_bytes(2, "big") + b"\x00\x01"
-                        + ack_b.to_bytes(2, "big") + ack_block.to_bytes(2, "big")
-                    )
-                    ack = frame_with_crc(ack_data)
-                    block_seen_at = time.monotonic()
-                    if last_c5a8_seen_at is not None:
-                        remaining = (
-                            last_c5a8_seen_at + timing["minimum_block_period"]
-                            - block_seen_at
-                        )
-                        if remaining > 0:
-                            time.sleep(remaining)
-                    last_c5a8_seen_at = block_seen_at
-                    os.write(fd, ack)
-                    to_app.write(ack)
-                    next_block = block + 1
-                    resume_last_block = time.time()
-                    resume_stage = "complete" if block == total else "receiving"
-                    persist_resume()
-                    if block == 1 or block % 100 == 0 or block == total:
-                        transcript.write(
-                            f"{time.time():.6f} BOARD -> DTU c371-ack block={block}/{total} "
-                            f"ackB={ack_b} reconstructed={len(reconstructed)}\n"
-                        )
-                    if block == total:
-                        digest = hashlib.sha256(reconstructed).hexdigest().upper()
-                        if reconstructed != expected_firmware:
-                            raise RuntimeError("final reconstructed firmware mismatch")
-                        real_last_bytes = offered_size - start
-                        if len(expected) != real_last_bytes or payload[real_last_bytes:] != padding * (168-real_last_bytes):
-                            raise RuntimeError("unexpected final-block offset/length/padding")
-                        transcript.write(
-                            f"{time.time():.6f} VERIFIED final-block offset_before={start} "
-                            f"real_bytes={len(expected)} {padding.hex()}_padding={block_size-len(expected)} "
-                            f"offset_after_ack={start+block_size} ackB={ack_b}\n"
-                            f"{time.time():.6f} VERIFIED transfer-complete bytes={len(reconstructed)} "
-                            f"sha256={digest}; awaiting status 3/5 acknowledgements\n"
-                        )
-                        transcript.write(
-                            f"{time.time():.6f} PHASE staging-verification-start "
-                            f"duration={timing['staging_verify']:.0f}s\n"
-                        )
-                        time.sleep(timing["staging_verify"])
-                        os.write(fd, C36E_STATUS_3)
-                        to_app.write(C36E_STATUS_3)
-                        transcript.write(
-                            f"{time.time():.6f} BOARD -> DTU c36e-status-3 "
-                            f"{C36E_STATUS_3.hex(' ')}\n"
-                        )
-                        completion_state = "wait-status3-ack"
-                elif len(pending) > 8192:
-                    del pending[:-256]
+                        if block == 1 or block % 100 == 0 or block == total:
+                            transcript.write(
+                                f"{time.time():.6f} QUEUED BOARD -> DTU c371-ack block={block}/{total} "
+                                f"ackB={ack_b} reconstructed={len(reconstructed)}\n"
+                            )
+                        if block == total:
+                            digest = hashlib.sha256(reconstructed).hexdigest().upper()
+                            if reconstructed != expected_firmware:
+                                raise RuntimeError("final reconstructed firmware mismatch")
+                            real_last_bytes = offered_size - start
+                            if len(expected) != real_last_bytes or payload[real_last_bytes:] != padding * (168-real_last_bytes):
+                                raise RuntimeError("unexpected final-block offset/length/padding")
+                            transcript.write(
+                                f"{time.time():.6f} VERIFIED final-block offset_before={start} "
+                                f"real_bytes={len(expected)} {padding.hex()}_padding={block_size-len(expected)} "
+                                f"offset_after_ack={start+block_size} ackB={ack_b}\n"
+                                f"{time.time():.6f} VERIFIED transfer-complete bytes={len(reconstructed)} "
+                                f"sha256={digest}; awaiting status 3/5 acknowledgements\n"
+                            )
+                    elif len(pending) > 8192:
+                        del pending[:-256]
+
 
 
 if __name__ == "__main__":

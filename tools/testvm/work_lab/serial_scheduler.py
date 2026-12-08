@@ -18,6 +18,7 @@ class PendingFrame:
     sequence: int
     key: str | None = None
     offset: int = 0
+    separation: float = 0
 
 
 class WireScheduler:
@@ -30,18 +31,22 @@ class WireScheduler:
         self.active = None
         self.sequence = 0
         self.last_sent_at = None
+        self.last_separation = 0
         self.retry_at = 0
 
-    def enqueue(self, payload, *, priority=1, key=None, at=None):
+    def enqueue(self, payload, *, priority=1, key=None, at=None, separation=None):
         if not payload:
             raise ValueError("empty UART frame")
         if at is not None and not math.isfinite(at):
             raise ValueError("non-finite UART deadline")
+        separation = self.gap if separation is None else separation
+        if not math.isfinite(separation) or separation < self.gap:
+            raise ValueError("invalid UART frame separation")
         ready = max(self.clock() + self.turnaround, at or 0)
         if key is not None:
             for frame in self.pending:
                 if frame.key == key:
-                    if frame.payload != bytes(payload) or frame.priority != priority:
+                    if frame.payload != bytes(payload) or frame.priority != priority or frame.separation != separation:
                         raise ValueError("a coalescing key cannot change its UART frame")
                     # A repeated request must not keep pushing a status out.
                     frame.ready_at = min(frame.ready_at, ready)
@@ -49,7 +54,7 @@ class WireScheduler:
         if len(self.pending) >= 256:
             raise RuntimeError("lab UART transmit queue overflow")
         self.sequence += 1
-        self.pending.append(PendingFrame(bytes(payload), ready, priority, self.sequence, key))
+        self.pending.append(PendingFrame(bytes(payload), ready, priority, self.sequence, key, separation=separation))
 
     def cancel(self, key):
         """Cancel queued retries; bytes already started on the wire stay atomic."""
@@ -70,7 +75,7 @@ class WireScheduler:
             return None
         if self.active is not None and frame.offset:
             return self.retry_at
-        gap_end = self.last_sent_at + self.gap if self.last_sent_at is not None else 0
+        gap_end = self.last_sent_at + max(self.last_separation, frame.separation) if self.last_sent_at is not None else 0
         return max(frame.ready_at, gap_end, self.retry_at)
 
     def timeout(self, maximum=0.25):
@@ -107,6 +112,7 @@ class WireScheduler:
                 self.pending.append(frame)
             return None
         self.last_sent_at = self.clock()
+        self.last_separation = frame.separation
         self.retry_at = 0
         self.active = None
         return frame

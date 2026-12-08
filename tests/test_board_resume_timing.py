@@ -39,7 +39,9 @@ class ResumeTimingTests(unittest.TestCase):
                 os.read(master, 4096)
                 os.write(master, board.STATUS_HANDSHAKE_REQUEST)
                 collected = b""
-                deadline = time.monotonic() + 1.5
+                # ProductKey and timeout C544 are separate frames with a
+                # one-second quiet gap, not one coalesced PTY write.
+                deadline = time.monotonic() + 3.0
                 while time.monotonic() < deadline:
                     if select.select([master], [], [], 0.1)[0]:
                         collected += os.read(master, 4096)

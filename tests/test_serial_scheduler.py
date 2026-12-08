@@ -4,6 +4,22 @@ from tools.testvm.work_lab.serial_scheduler import WireScheduler
 
 
 class SerialSchedulerTests(unittest.TestCase):
+    def test_long_phase_gap_applies_on_both_sides_of_status(self):
+        q = self.scheduler
+        q.enqueue(b"ACK", priority=0)
+        q.enqueue(b"status", separation=1)
+        self.now += .04
+        self.assertEqual(q.flush(self.write).payload, b"ACK")
+        self.now += .99
+        self.assertIsNone(q.flush(self.write))
+        self.now += .02
+        self.assertEqual(q.flush(self.write).payload, b"status")
+        q.enqueue(b"next-ACK", priority=0)
+        self.now += .21
+        self.assertIsNone(q.flush(self.write))
+        self.now += .8
+        self.assertEqual(q.flush(self.write).payload, b"next-ACK")
+
     def test_invalid_timing_cannot_create_an_unbounded_or_busy_deadline(self):
         for values in ({"gap": -1}, {"gap": float("nan")}, {"turnaround": float("inf")}, {"retry": 0}):
             with self.subTest(values=values), self.assertRaises(ValueError):
