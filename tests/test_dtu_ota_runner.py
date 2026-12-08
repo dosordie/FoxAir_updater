@@ -408,6 +408,10 @@ class DtuOtaPackageTests(unittest.TestCase):
             hook = device_tmp / "phnix_ota_hook"
             hook.mkdir(parents=True)
             (hook / "transfer-started").touch()
+            reboot_lock = device_tmp / "foxair-dtu-reboot.lock"
+            reboot_lock.mkdir()
+            unrelated = device_tmp / "keep-me"
+            unrelated.write_text("untouched", encoding="utf-8")
             with (
                 mock.patch.object(
                     qemu_work_lab_backend, "root_path",
@@ -419,7 +423,10 @@ class DtuOtaPackageTests(unittest.TestCase):
                 mock.patch.dict(os.environ, {"FOXAIR_FAKE_ADB_TMP": str(device_tmp)}),
             ):
                 qemu_work_lab_backend.reset_ota_runtime()
+                qemu_work_lab_backend.reset_ota_runtime()  # repeat reset is harmless
             self.assertFalse(hook.exists())
+            self.assertFalse(reboot_lock.exists())
+            self.assertEqual(unrelated.read_text(encoding="utf-8"), "untouched")
 
     def test_mqtt_ota_debug_offer_matches_known_original_contract(self):
         self.assertIn("ota-update", qemu_work_lab_backend.MQTT_INJECTION_KINDS)

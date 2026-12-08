@@ -1050,6 +1050,7 @@ def reset_ota_runtime() -> None:
     for name in (
         "phnix_ota_hook", "phnix_ota_status.json", "phnix_ota_httpd.pid",
         "phnix_handshake_trace.json",
+        "foxair-dtu-reboot.lock",
     ):
         path = device_tmp / name
         if path.is_dir():
