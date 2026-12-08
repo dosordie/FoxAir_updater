@@ -241,6 +241,27 @@ class DtuOtaPackageTests(unittest.TestCase):
                 client.prepare(manifest_path=manifest_path, firmware_path=firmware)
             self.assertEqual(adb.files, {})
 
+    def test_prepare_reboot_reservation_blocks_before_upload(self):
+        adb = FakeAdb()
+        original = adb.shell
+
+        def reserved(command, check=True):
+            if command.startswith("if test -e /tmp/foxair-dtu-reboot.lock;"):
+                return "RESERVED"
+            return original(command, check)
+
+        adb.shell = reserved
+        with self.assertRaisesRegex(RunnerClientError, "DTU reboot reservation blocks prepare"):
+            DtuOtaClient(adb).prepare(manifest_path=Path("unused.json"))
+        self.assertEqual(adb.files, {})
+
+    def test_preflight_transport_preserves_remote_stdout_error(self):
+        from updater.common.adb_transport import AdbClient
+        response = subprocess.CompletedProcess([], 24, "ERROR: DTU reboot reservation blocks prepare", "")
+        with mock.patch("updater.common.adb_transport.subprocess.run", return_value=response):
+            with self.assertRaisesRegex(TransportError, "DTU reboot reservation blocks prepare"):
+                AdbClient("adb").shell("preflight")
+
     def test_prepare_reports_persisted_preflight_reason(self):
         with tempfile.TemporaryDirectory() as temp:
             firmware, hook, runner, manifest = self.make_inputs(Path(temp))

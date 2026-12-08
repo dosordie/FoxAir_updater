@@ -54,7 +54,12 @@ class AdbClient:
             stderr = completed.stderr
             if binary:
                 stderr = stderr.decode(errors="replace")
-            raise TransportError(f"adb {' '.join(args)} failed: {stderr.strip()}")
+            # Remote shells may return their error on stdout (including
+            # fake-ADB lab transports). Preserve it when stderr is empty.
+            detail = stderr.strip()
+            if not detail and not binary and args and args[0] == "shell":
+                detail = completed.stdout.strip()
+            raise TransportError(f"adb {' '.join(args)} failed: {detail}")
         return completed.stdout
 
     def shell(self, command: str, check: bool = True) -> str:

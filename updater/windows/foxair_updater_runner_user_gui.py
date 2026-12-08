@@ -465,6 +465,28 @@ class MainWindow(runner.MainWindow):
                 runner.legacy.MainWindow._done(self, "handled-result", code, output)
                 self._runner_autostart_after_prepare = False
                 self._runner_prepared_manifest = None
+                error = str(value.get("error") or "") if isinstance(value, dict) else str(output)
+                self._log("[DTU-Vorprüfung] " + error)
+                if "DTU reboot reservation blocks prepare" in error:
+                    message = ("Auf dem LTE-Modem ist noch eine Neustartsperre vorhanden. "
+                               "Das Firmwareupdate wurde nicht gestartet. "
+                               "Bitte den Modemzustand prüfen. Die Sperre wird nicht automatisch entfernt.")
+                    self._flow_title = "Vorprüfung gesperrt"
+                    self._set_step("runner-preflight-blocked", "warn", message)
+                    self.runner_status_text.setText(message)
+                    self._buttons()
+                    QMessageBox.warning(self, "Vorprüfung gesperrt", message)
+                    return
+                if "stale or ambiguous active lock blocks prepare" in error:
+                    message = ("Ein früherer Update-Lauf ist noch nicht eindeutig abgeschlossen. "
+                               "Bitte den gespeicherten Update-Status prüfen. "
+                               "Die Sicherheitsdaten bleiben erhalten.")
+                    self._flow_title = "Vorprüfung gesperrt"
+                    self._set_step("runner-preflight-blocked", "warn", message)
+                    self.runner_status_text.setText(message)
+                    self._buttons()
+                    QMessageBox.warning(self, "Vorprüfung gesperrt", message)
+                    return
                 run_id = self._failed_run_id(output)
                 if run_id:
                     self._runner_run_id = run_id

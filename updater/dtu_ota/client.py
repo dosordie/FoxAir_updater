@@ -98,6 +98,13 @@ class DtuOtaClient:
         active = self.active_run_id()
         if active is not None:
             raise RunnerClientError(f"active DTU OTA run blocks prepare: {active}")
+        # Read-only early check. The supervisor independently checks again
+        # at preflight and start to cover races.
+        reservation = self.adb.shell(
+            "if test -e /tmp/foxair-dtu-reboot.lock; then echo RESERVED; else echo FREE; fi"
+        )
+        if reservation == "RESERVED":
+            raise RunnerClientError("DTU reboot reservation blocks prepare")
         # Identify before creating a run directory or uploading any payload.
         # The old proven V1.2 package and runtime hook remain unchanged.
         try:
@@ -150,6 +157,12 @@ class DtuOtaClient:
                 f"\"$SH\" '{payload}/dtu_ota_supervisor.sh' preflight '{run_id}'"
             )
         except TransportError as error:
+            # Early supervisor refusals intentionally do not create a status.
+            # Do not let a missing status mask the original reservation error.
+            if "DTU reboot reservation blocks prepare" in str(error):
+                raise RunnerClientError("DTU reboot reservation blocks prepare") from error
+            if "stale or ambiguous active lock blocks prepare" in str(error):
+                raise RunnerClientError("stale or ambiguous active lock blocks prepare") from error
             try:
                 rejected = self.status(run_id, reconcile=False)
             except (RunnerClientError, TransportError, OSError, ValueError):
