@@ -15,7 +15,8 @@ PAYLOAD = Path(__file__).resolve().parents[1] / "updater/dtu_ota/payload"
 SUPERVISORS = [PAYLOAD / n for n in ("dtu_ota_supervisor.sh", "dtu_ota_supervisor_v10.sh")]
 # Small real helpers every fragment may reach (identity, control lock).
 HELPERS = ["process_identity", "service_identity_current", "control_lock_owner",
-           "control_lock_acquire", "control_lock_release", "control_lock_or_exit"]
+           "control_lock_acquire", "control_lock_release", "control_lock_or_exit",
+           "capture_debugger_forensics"]
 
 
 def function(source, name):
@@ -416,6 +417,33 @@ BOARD_STEP=1 BOARD_OTA_STEP_ADDR=1
         }):
             self.assertIn("late:5:true:12:false", out)
             self.assertNotIn("unsafe", out)
+
+    @unittest.skipUnless(sys.platform.startswith("linux") and Path("/proc/self/status").is_file(), "Linux procfs required")
+    def test_watchdog_forensics_are_read_only_and_identify_debugger_side(self):
+        # Real /proc reads of live helper processes standing in for GDB/gdbserver.
+        setup = """
+uptime_seconds() { echo 4242; }
+sleep 30 & GDB_STAND_IN=$!
+sleep 30 & SERVER_STAND_IN=$!
+kill -STOP "$SERVER_STAND_IN"
+printf '%s\\n' "$GDB_STAND_IN" > "$RUN_DIR/gdb.pid"
+printf '%s\\n' "$SERVER_STAND_IN" > "$RUN_DIR/gdbserver.pid"
+printf 'PHNIX later-c36e status=5\\n' > "$RUN_DIR/gdb.log"
+SERVICE_PID=$$
+"""
+        body = """
+capture_debugger_forensics debugger_tracing_stalled
+kill -0 "$GDB_STAND_IN" && kill -0 "$SERVER_STAND_IN"
+test "$(awk '/^State:/ {print $2}' /proc/$SERVER_STAND_IN/status)" = T
+kill -CONT "$SERVER_STAND_IN"; kill "$GDB_STAND_IN" "$SERVER_STAND_IN"
+cat "$RUN_DIR/debugger-forensics.txt"
+"""
+        for out in self.run_both(setup, body, []):
+            self.assertIn("uptime=4242 reason=debugger_tracing_stalled", out)
+            self.assertRegex(out, r"gdbserver pid=\d+ identity=\d+:\d+")
+            self.assertRegex(out, r"gdbserver pid=\d+[^\n]*\n(  [^\n]*\n)*?  State: T")
+            self.assertIn("SigIgn:", out)
+            self.assertIn("gdb.log: PHNIX later-c36e status=5", out)
 
 class RebootPresentationTests(unittest.TestCase):
     def status(self):

@@ -1066,6 +1066,29 @@ EOF
     fi
 }
 
+capture_debugger_forensics() {
+    # Read-only snapshot for Issue #71 watchdog decisions: which side of the
+    # GDB <-> gdbserver pair is stuck. Never signals or changes any process.
+    {
+        printf 'uptime=%s reason=%s service_pid=%s\n' "$(uptime_seconds)" "$1" "$SERVICE_PID"
+        for df_role in service gdb gdbserver; do
+            case "$df_role" in
+                service) df_pid=$SERVICE_PID ;;
+                *) df_pid=$(cat "$HOOK_RUNTIME/$df_role.pid" 2>/dev/null || true) ;;
+            esac
+            case "$df_pid" in ''|0|*[!0-9]*) printf '%s pid=unknown\n' "$df_role"; continue ;; esac
+            printf '%s pid=%s identity=%s wchan=%s\n' "$df_role" "$df_pid" "$(process_identity "$df_pid")" \
+                "$(cat "/proc/$df_pid/wchan" 2>/dev/null || true)"
+            awk '/^(State|TracerPid|SigIgn|SigCgt|SigBlk|SigPnd|ShdPnd):/ {printf "  %s %s\n", $1, $2}' "/proc/$df_pid/status" 2>/dev/null || true
+            printf '  syscall %s\n' "$(cat "/proc/$df_pid/syscall" 2>/dev/null || true)"
+            printf '  children %s\n' "$(cat "/proc/$df_pid/task/$df_pid/children" 2>/dev/null || true)"
+        done
+        # gdbserver port 12345 = 0x3039: tx_queue:rx_queue per socket.
+        awk 'NR > 1 && ($2 ~ /:3039$/ || $3 ~ /:3039$/) {printf "tcp %s %s st=%s queues=%s\n", $2, $3, $4, $5}' /proc/net/tcp 2>/dev/null || true
+        tail -n 5 "$HOOK_RUNTIME/gdb.log" 2>/dev/null | sed 's/^/  gdb.log: /' || true
+    } >> "$RUN_DIR/debugger-forensics.txt" 2>/dev/null || true
+}
+
 observe_completion() {
     MONO_NOW=$(uptime_seconds)
     case "$MONO_NOW" in ''|*[!0-9]*) return 1 ;; esac
@@ -1105,6 +1128,8 @@ observe_completion() {
             TRACE_IDENTITY=$SERVICE_PID:$tracer_owner:$identity
             TRACE_SINCE=$MONO_NOW
         elif test "$((MONO_NOW - TRACE_SINCE))" -ge 60; then
+            # Snapshot BEFORE any lab-only detach attempt changes the picture.
+            capture_debugger_forensics debugger_tracing_stalled
             version_evidence
             request_cooperative_detach || true
             log_event "cooperative detach not verified; preserving the debugger, service and OTA state for diagnostics"
@@ -1117,6 +1142,7 @@ observe_completion() {
     fi
     if test "$((MONO_NOW - FINALIZE_SINCE))" -ge 900; then
         log_event "uptime=$MONO_NOW completion timeout C36E=$C36E_STATUS board_step=$BOARD_STEP trace=$trace"
+        capture_debugger_forensics board_completion_timeout
         printf '%s\n' board_completion_timeout > "$RUN_DIR/completion-guard"
         guarded_result recovery-required recovery-required 98 board_completion_timeout "Board completion or debugger cleanup could not be verified within 15 minutes. OTA data and lock retained."
     fi
