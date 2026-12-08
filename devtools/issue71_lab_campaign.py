@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from updater.common.adb_transport import AdbClient, TransportError
 from updater.dtu_ota.client import DtuOtaClient, _run_id
+from updater.dtu_ota.original_state import _crc16_x25
 
 
 def archive(run_id, destination):
@@ -98,6 +99,15 @@ def main():
                     return 0 if status.get("terminal") and status.get("result_type") in {"success", "same-version"} else 1
                 percent = int(status.get("progress", 0))
                 if args.crash_at is not None and percent >= args.crash_at and not crashed:
+                    # Preserve the actual durable record BEFORE killing QEMU.
+                    # A later zero record must not be mistaken for a missing
+                    # pre-crash checkpoint or reconstructed from held status.
+                    raw = client.adb.read_file('/data/phnixIot_device_OTA_INFO')
+                    (results / 'ota-info-before-crash.bin').write_bytes(raw)
+                    emit('durable-before-crash', length_bytes=len(raw),
+                         crc_ok=len(raw) == 220 and int.from_bytes(raw[:4], 'little') == _crc16_x25(raw[4:]),
+                         offset=int.from_bytes(raw[212:216], 'little') if len(raw) == 220 else None,
+                         length=int.from_bytes(raw[216:220], 'little') if len(raw) == 220 else None)
                     control("service-crash")
                     crashed = True
                 if args.offline_at is not None and percent >= args.offline_at and not disconnected:
