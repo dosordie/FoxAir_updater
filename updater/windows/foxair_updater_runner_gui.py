@@ -599,10 +599,14 @@ class MainWindow(legacy.MainWindow):
         if op in {"runner-start", "runner-status", "runner-current", "runner-abort", "runner-ack"}:
             self._render_runner_status(status)
             if op == "runner-start":
-                self._runner_active = status.get("terminal") is not True
-                if self._runner_active and not self._runner_timer.isActive():
-                    self._runner_timer.start()
-                self._set_step("runner-detached", "ok", "Firmwareupdate wurde auf dem LTE-Modem gestartet und läuft dort selbstständig weiter.")
+                self._runner_active = status.get("state") == "running" and status.get("terminal") is not True
+                if self._runner_active:
+                    if not self._runner_timer.isActive():
+                        self._runner_timer.start()
+                    self._set_step("runner-detached", "ok", "Firmwareupdate wurde auf dem LTE-Modem gestartet und läuft dort selbstständig weiter.")
+                elif status.get("terminal") is not True:
+                    self._set_step("runner-start-unconfirmed", "warn", "Start nicht bestätigt – bitte zuerst den gespeicherten Update-Status prüfen.")
+                self._buttons()
             elif op == "runner-abort":
                 self._set_step("runner-abort-request", "warn", "Sicherer Abbruch wurde angefordert. Das LTE-Modem prüft, ob der Vorgang noch sicher beendet werden kann.")
             elif op == "runner-ack":

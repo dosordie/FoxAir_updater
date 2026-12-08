@@ -131,6 +131,35 @@ class DtuOtaPackageTests(unittest.TestCase):
             with self.assertRaises(PackageError):
                 package.validate()
 
+    def test_start_waits_for_durable_running_status_without_relaunch(self):
+        adb = FakeAdb()
+        client = DtuOtaClient(adb)
+        with mock.patch.object(client, "status", side_effect=[
+            {"state": "prepared", "terminal": False},
+            {"state": "running", "terminal": False},
+        ]), mock.patch("updater.dtu_ota.client.time.sleep"), mock.patch(
+            "updater.dtu_ota.client.time.monotonic", side_effect=[0, 1]
+        ):
+            self.assertEqual(client.start("run-1")["state"], "running")
+        self.assertEqual(sum("setsid " in command for command, _ in adb.commands), 1)
+
+    def test_start_prepared_timeout_reports_launcher_and_never_relaunches(self):
+        adb = FakeAdb()
+        client = DtuOtaClient(adb)
+        adb.shell = mock.Mock(side_effect=["", "ERROR: stale or ambiguous active lock; refusing start"])
+        with mock.patch.object(client, "status", return_value={"state": "prepared", "terminal": False}), mock.patch(
+            "updater.dtu_ota.client.time.monotonic", side_effect=[0, 16]
+        ):
+            with self.assertRaisesRegex(RunnerClientError, "stale or ambiguous active lock"):
+                client.start("run-1")
+        self.assertEqual(sum("setsid " in call.args[0] for call in adb.shell.call_args_list), 1)
+
+    def test_start_returns_terminal_status_without_reporting_running(self):
+        client = DtuOtaClient(FakeAdb())
+        failed = {"state": "failed", "terminal": True}
+        with mock.patch.object(client, "status", return_value=failed):
+            self.assertEqual(client.start("run-1"), failed)
+
     def test_status_contract_rejects_wrong_run(self):
         adb = FakeAdb()
         client = DtuOtaClient(adb)

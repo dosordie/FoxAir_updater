@@ -229,9 +229,9 @@ acquire_lock() {
         runner_identity "$owner_pid" "$owner" && return 20
         return 21
     fi
-    if test -d /tmp/foxair-dtu-reboot.lock; then
+    if test -e /tmp/foxair-dtu-reboot.lock; then
         rmdir "$LOCK" 2>/dev/null || true
-        return 21
+        return 24
     fi
     printf '%s\n' "$RUN_ID" > "$LOCK/run_id" || return 22
     printf '%s\n' "$$" > "$LOCK/pid" || return 22
@@ -411,6 +411,10 @@ load_package() {
 }
 
 preflight_action() {
+    if test -e /tmp/foxair-dtu-reboot.lock; then
+        echo "ERROR: DTU reboot reservation blocks prepare" >&2
+        exit 24
+    fi
     if test -d "$LOCK"; then
         owner=$(cat "$LOCK/run_id" 2>/dev/null || true)
         owner_pid=$(cat "$LOCK/pid" 2>/dev/null || true)
@@ -1112,6 +1116,7 @@ run_action() {
         0) ;;
         20) echo "ERROR: another live run owns the active lock" >&2; exit 20 ;;
         21) echo "ERROR: stale or ambiguous active lock; refusing start" >&2; exit 21 ;;
+        24) echo "ERROR: DTU reboot reservation blocks start" >&2; exit 24 ;;
         *) echo "ERROR: active lock could not be persisted" >&2; exit 22 ;;
     esac
     load_package; rc=$?

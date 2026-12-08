@@ -171,7 +171,27 @@ class DtuOtaClient:
             f"</dev/null >>'{run_dir}/launcher.log' 2>&1 & sleep 1"
         )
         self.adb.shell(command)
-        return self.status(run_id, reconcile=False)
+        # setsid is asynchronous: shell success only confirms dispatch, not
+        # ownership or execution of the supervisor. Never launch it a second time.
+        deadline = time.monotonic() + 15.0
+        while True:
+            result = self.status(run_id, reconcile=False)
+            if result.get("terminal") is True or result.get("state") == "running":
+                return result
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(0.5)
+        try:
+            launcher = self.adb.shell(
+                f"tail -c 2048 '{run_dir}/launcher.log' 2>/dev/null || true"
+            ).strip()
+        except (TransportError, OSError):
+            launcher = ""
+        detail = f" Launcher: {launcher}" if launcher else ""
+        raise RunnerClientError(
+            "Start des Firmwareupdates nicht bestätigt. Bitte zuerst den Update-Status prüfen; "
+            "keinen erneuten Start erzwingen. Lauf-ID: " + run_id + "." + detail
+        )
 
     def status(self, run_id: str | None = None, *, reconcile: bool = True) -> dict[str, Any]:
         run_id = _run_id(run_id or self.current_run_id())
