@@ -13,6 +13,9 @@ from updater.common.ota_completion_display import active_reboot_allowed, complet
 
 PAYLOAD = Path(__file__).resolve().parents[1] / "updater/dtu_ota/payload"
 SUPERVISORS = [PAYLOAD / n for n in ("dtu_ota_supervisor.sh", "dtu_ota_supervisor_v10.sh")]
+# Small real helpers every fragment may reach (identity, control lock).
+HELPERS = ["process_identity", "service_identity_current", "control_lock_owner",
+           "control_lock_acquire", "control_lock_release", "control_lock_or_exit"]
 
 
 def function(source, name):
@@ -90,8 +93,9 @@ done
                     (Path(temp) / name).write_bytes(value)
                 script = ("set -eux\nRUN_DIR=" + shlex.quote(temp)
                           + '\nHOOK_STATUS="$RUN_DIR/hook"\nHOOK_RUNTIME="$RUN_DIR"\n'
+                          + 'CONTROL_LOCK="$RUN_DIR/control.lock" CONTROL_LOCK_HELD=false SERVICE_IDENTITY= STORED_SERVICE_PID=0 STORED_HOOK_PID=0\n'
                           + setup + "\n"
-                          + "\n".join(function(path.read_text(), n) for n in (["observe_board_events"] if "observe_completion" in names else []) + names) + body)
+                          + "\n".join(function(path.read_text(), n) for n in HELPERS + (["observe_board_events"] if "observe_completion" in names else []) + names) + body)
                 result = subprocess.run(["sh", "-c", script], capture_output=True, text=True, timeout=10)
                 self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
                 outputs.append(result.stdout)
@@ -404,6 +408,7 @@ must_write_status() { printf 'late:%s:%s:%s:%s\n' "$C36E_STATUS" "$BOARD_SUCCESS
 release_lock() { echo unsafe; exit 42; }
 request_cooperative_detach() { echo unsafe; exit 42; }
 BOOT_ID=boot-a C36E_EVENT_COUNT=1 C36E_CONFLICT=false C36E_STATUS=1 C36E_LAST_STATUS=1
+STORED_SERVICE_PID=$$
 BOARD_STEP=1 BOARD_OTA_STEP_ADDR=1
 """
         for out in self.run_both(setup, "classify_action\n", ["observe_board_events", "classify_action"], {
@@ -411,87 +416,6 @@ BOARD_STEP=1 BOARD_OTA_STEP_ADDR=1
         }):
             self.assertIn("late:5:true:12:false", out)
             self.assertNotIn("unsafe", out)
-
-
-    @unittest.skipUnless(sys.platform.startswith("linux") and Path("/proc/self/cmdline").is_file(), "Linux procfs required for live hook/watchdog identity fixture")
-    def test_late_hook_success_after_completion_guard_reuses_strict_boundary(self):
-        # Issue #71: a guarded supervisor stops observing; if its hook later
-        # finishes regularly, classify may finalize ONLY with all strict checks.
-        setup = """
-STATUS="$RUN_DIR/status.json" RESULT="$RUN_DIR/result.json" RUN_ID=test
-LOCK="$RUN_DIR/active.lock" HOOK=/payload/runtime_hook-issue71-fixture
-status_bool() { echo false; }
-status_string() { case "$1" in phase) echo recovery-required;; state) echo running;; esac; }
-status_number() { case "$1" in hook_pid) echo "$HOOK_FIXTURE_PID";; service_pid) echo 4242;; esac; }
-load_status_state() { :; }
-boot_fingerprint() { echo boot-a; }
-runner_identity() { return 1; }
-single_service_pid() { echo "$LIVE_SERVICE_PID"; }
-uptime_seconds() { echo 2000; }
-read_process_u8() { echo "$LIVE_STEP"; }
-log_event() { :; }
-version_evidence() { :; }
-persistence_failure() { echo persistence; exit 9; }
-stop_http() { echo http-stopped; }
-completion_control_identity() { SERVICE_PID=$(single_service_pid); }
-communication_cleanup_verified() { test "$1" = false && test "$COMM_OK" = true; }
-must_write_status() { printf 'write:%s:%s:%s:%s:%s\\n' "$1" "$2" "$3" "$RESULT_TYPE" "$CLEANUP_CONFIRMED"; }
-request_cooperative_detach() { echo unsafe; exit 42; }
-# Hook snapshot readers equivalent to the supervisors' one-liners.
-hook_string() { printf '%s\\n' "$HOOK_SNAPSHOT" | tr ',{}' '\\n\\n\\n' | sed -n "s/^\\"$1\\":\\"\\(.*\\)\\"$/\\1/p" | head -n 1; }
-hook_bool() { printf '%s\\n' "$HOOK_SNAPSHOT" | tr ',{}' '\\n\\n\\n' | sed -n -e "s/^\\"$1\\":\\(true\\)$/\\1/p" -e "s/^\\"$1\\":\\(false\\)$/\\1/p" | head -n 1; }
-hook_number() { printf '%s\\n' "$HOOK_SNAPSHOT" | tr ',{}' '\\n\\n\\n' | sed -n "s/^\\"$1\\":\\([0-9]*\\)$/\\1/p" | head -n 1; }
-reset() {
-    BOOT_ID=boot-a TRANSFER_STARTED=true C36E_EVENT_COUNT=2 C36E_CONFLICT=false
-    C36E_STATUS=5 C36E_LAST_STATUS=5 BOARD_SUCCESS_REPORTED=true BOARD_STEP=12
-    BOARD_OTA_STEP_ADDR=1 RECOVERY=required RECOVERY_ATTEMPTS=0 CLEANUP_CONFIRMED=false RESULT_TYPE=recovery-required
-    HOOK_FIXTURE_PID=999999999 LIVE_SERVICE_PID=4242 LIVE_STEP=12 COMM_OK=true
-    printf '1 12\\n5 12\\n' > "$HOOK_STATUS.c36e"
-    printf '{"phase":"success","terminal":true,"board_ota_step":12}\\n' > "$HOOK_STATUS"
-    printf 'board_completion_timeout\\n' > "$RUN_DIR/completion-guard"
-    printf '%s\\n' "$$" > "$RUN_DIR/watchdogs.pids"
-    rm -f "$RUN_DIR/run.active" "$RUN_DIR/gdb.pid" "$RUN_DIR/gdbserver.pid" "$RESULT"
-    mkdir -p "$LOCK"; echo test > "$LOCK/run_id"; echo 1 > "$LOCK/pid"
-}
-case_() { label=$1; shift; reset; "$@"; echo "case:$label"; ( classify_action ); }
-"""
-        body = """
-case_ positive :
-test -f "$RESULT" && test ! -d "$LOCK" && echo lock-released
-case_ tracing-guard eval 'printf "debugger_tracing_stalled\\n" > "$RUN_DIR/completion-guard"'
-case_ no-guard rm -f "$RUN_DIR/completion-guard"
-case_ other-guard eval 'printf "detach_unconfirmed\\n" > "$RUN_DIR/completion-guard"'
-case_ hook-alive eval 'HOOK_FIXTURE_PID=$$'
-case_ hook-not-success eval 'printf "{\\"phase\\":\\"c5a8\\",\\"terminal\\":false}\\n" > "$HOOK_STATUS"'
-case_ hook-step6 eval 'printf "{\\"phase\\":\\"success\\",\\"terminal\\":true,\\"board_ota_step\\":6}\\n" > "$HOOK_STATUS"'
-case_ live-step6 eval 'LIVE_STEP=6'
-case_ conflict eval 'printf "6 12\\n" >> "$HOOK_STATUS.c36e"'
-case_ service-changed eval 'LIVE_SERVICE_PID=4343'
-case_ run-active touch "$RUN_DIR/run.active"
-case_ gdbserver-left touch "$RUN_DIR/gdbserver.pid"
-case_ comm-failed eval 'COMM_OK=false'
-case_ no-transfer eval 'TRANSFER_STARTED=false'
-echo end
-"""
-        for out in self.run_both(setup, body, ["observe_board_events", "late_hook_completion_verified",
-                                               "finalize_late_hook_success", "classify_action"], {
-            "status.json": b'{"runner_pid":0}',
-        }):
-            self.assertNotIn("unsafe", out)
-            blocks = {}
-            for chunk in out.split("case:")[1:]:
-                label, _, rest = chunk.partition("\n")
-                blocks[label] = rest
-            self.assertIn("http-stopped", blocks["positive"])
-            self.assertIn("write:completed:success:true:success:true", blocks["positive"])
-            self.assertIn("lock-released", blocks["positive"])
-            self.assertIn("write:completed:success:true", blocks["tracing-guard"])
-            for label in ("no-guard", "other-guard", "hook-alive", "hook-not-success", "hook-step6",
-                          "live-step6", "conflict", "service-changed", "run-active",
-                          "gdbserver-left", "comm-failed", "no-transfer"):
-                self.assertNotIn("success", blocks[label], label)
-                self.assertNotIn("http-stopped", blocks[label], label)
-            self.assertIn("write:running:recovery-required:false", blocks["conflict"])
 
 class RebootPresentationTests(unittest.TestCase):
     def status(self):

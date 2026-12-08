@@ -182,6 +182,19 @@ cleanup_detached_session() {
     rm -f "$HELPER_PID" "$GDB_PID" "$GDBSERVER_PID" "$RUN_ACTIVE" "$SAFE_TO_CLEAN" "$TRANSFER_STARTED" "$INJECTION_STARTED" "$ORIGINAL_SERVICE_OWNS"
 }
 
+record_hook_exit() {
+    # Issue #71: durable exit proof for a supervisor that may already have
+    # stopped observing this hook. Written only after cleanup returned; under
+    # set -e a failing cleanup aborts the trap and leaves NO record. The value
+    # equals the process exit status that wait() would report.
+    printf '%s %s\n' "$1" "$$" > "$STATUS.exit.tmp" && mv "$STATUS.exit.tmp" "$STATUS.exit" || true
+}
+
+hook_exit_trap() {
+    cleanup
+    record_hook_exit "$1"
+}
+
 cleanup() {
     if test "${COOPERATIVE_DETACHED:-0}" = 1; then
         cleanup_detached_session
@@ -1050,7 +1063,9 @@ run_hook() {
     rm -f "$STATE_DIR/communication-detached" "$SAFE_TO_CLEAN" "$TRANSFER_STARTED" "$INJECTION_STARTED" "$ORIGINAL_SERVICE_OWNS"
     touch "$RUN_ACTIVE"
     echo $$ > "$HELPER_PID"
-    trap cleanup EXIT INT TERM
+    rm -f "$STATUS.exit" "$STATUS.exit.tmp"
+    trap 'hook_exit_trap $?' EXIT
+    trap cleanup INT TERM
     PID=$(service_pid)
     watchdog_pids > "$WATCHDOG_PIDS"
     if test "$ISOLATE_MQTT" = 1; then
@@ -1086,7 +1101,9 @@ resume_hook() {
     verify
     touch "$RUN_ACTIVE" "$ORIGINAL_SERVICE_OWNS"
     echo $$ > "$HELPER_PID"
-    trap cleanup EXIT INT TERM
+    rm -f "$STATUS.exit" "$STATUS.exit.tmp"
+    trap 'hook_exit_trap $?' EXIT
+    trap cleanup INT TERM
     PID=$(service_pid)
     watchdog_pids > "$WATCHDOG_PIDS"
     while read -r wd; do kill -STOP "$wd" 2>/dev/null || true; done < "$WATCHDOG_PIDS"

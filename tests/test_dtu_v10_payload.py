@@ -30,5 +30,6 @@ class V10PayloadTests(unittest.TestCase):
                          V12_HOOK_SHA256)
 
 
-# Reviewed Issue #71: opt-in QEMU observation and lab-only offline C544 symbol resolution.
-V12_HOOK_SHA256 = "f268af1211c891b1d81e45f7714e7d89b54100571277ac968b5073606f553d81"
+# Reviewed Issue #71: opt-in QEMU observation, lab-only offline C544 symbol resolution
+# and the hook exit proof (record_hook_exit) used by late classify finalization.
+V12_HOOK_SHA256 = "a171b030af1d7432ab00338d90251e708ef8cf479f96439ee8d5f9b8090594f9"

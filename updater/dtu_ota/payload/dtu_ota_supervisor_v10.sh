@@ -107,9 +107,13 @@ RECOVERY_ERROR=
 BOARD_SUCCESS_REPORTED=false BOARD_SUCCESS_REPORT_STEP=0 TARGET_VERSION_CONFIRMED=false
 C36E_CONFLICT=false C36E_LAST_BOARD_STEP=0
 COMPLETION_RECOVERY_SCOPE=unvalidated
+STORED_HOOK_PID=0 STORED_SERVICE_PID=0 SERVICE_IDENTITY=
 
 load_status_state() {
     test -r "$STATUS" || return 0
+    v=$(status_number hook_pid); test -n "$v" && HOOK_PID=$v STORED_HOOK_PID=$v
+    v=$(status_number service_pid); test -n "$v" && STORED_SERVICE_PID=$v
+    v=$(status_string service_identity); test -n "$v" && SERVICE_IDENTITY=$v
     v=$(status_bool board_success_reported); test -n "$v" && BOARD_SUCCESS_REPORTED=$v
     v=$(status_number board_success_report_step); test -n "$v" && BOARD_SUCCESS_REPORT_STEP=$v
     v=$(status_bool board_success_confirmed); test -n "$v" && BOARD_SUCCESS_CONFIRMED=$v
@@ -164,14 +168,15 @@ write_status() {
     test "$STARTED_AT" != 0 || STARTED_AT=$now
     tmp=$STATUS.tmp.$$
     case "$SERVICE_PID" in ''|*[!0-9]*) SERVICE_PID=0 ;; esac
-    printf '{"schema":"%s","run_id":"%s","state":"%s","phase":"%s","terminal":%s,"progress":%s,"offset":%s,"length":%s,"transfer_started":%s,"original_service_authoritative":%s,"abort_allowed":%s,"recovery":"%s","recovery_attempts":%s,"resume_baseline_offset":%s,"recovery_deadline_at":%s,"reason":"%s","detail":"%s","result_type":"%s","runner_pid":%s,"hook_pid":%s,"service_pid":%s,"started_at":%s,"last_activity_at":%s,"updated_at":%s,"package_sha256":"%s","firmware_sha256":"%s","board_ota_step":%s,"c36e_seen":%s,"c36e_status":%s,"c36e_initial_status":%s,"c36e_last_status":%s,"c36e_event_count":%s,"c36e_duplicate_count":%s,"c350_sent":%s,"c357_sent":%s,"c5a8_sent":%s,"state_restored":%s,"service_restart_requested":%s,"service_restart_verified":%s,"mqtt_isolation_requested":%s,"mqtt_isolated":%s,"boot_id":"%s","heartbeat_uptime":%s,"last_transfer_uptime":%s,"last_ota_uptime":%s,"last_gdb_uptime":%s,"completion_started_uptime":%s,"tracing_stop_since_uptime":%s,"board_success_confirmed":%s,"cleanup_confirmed":%s,"board_success_reported":%s,"board_success_report_step":%s,"target_version_confirmed":%s,"c36e_conflict":%s,"target_version_source":"%s","started_uptime":%s,"gdb_event_count":%s,"completion_recovery_scope":"%s","display_evidence_only_supported":true}\n' \
+    case "$SERVICE_IDENTITY" in "$SERVICE_PID":*) ;; *) SERVICE_IDENTITY=$(process_identity "$SERVICE_PID") ;; esac
+    printf '{"schema":"%s","run_id":"%s","state":"%s","phase":"%s","terminal":%s,"progress":%s,"offset":%s,"length":%s,"transfer_started":%s,"original_service_authoritative":%s,"abort_allowed":%s,"recovery":"%s","recovery_attempts":%s,"resume_baseline_offset":%s,"recovery_deadline_at":%s,"reason":"%s","detail":"%s","result_type":"%s","runner_pid":%s,"hook_pid":%s,"service_pid":%s,"started_at":%s,"last_activity_at":%s,"updated_at":%s,"package_sha256":"%s","firmware_sha256":"%s","board_ota_step":%s,"c36e_seen":%s,"c36e_status":%s,"c36e_initial_status":%s,"c36e_last_status":%s,"c36e_event_count":%s,"c36e_duplicate_count":%s,"c350_sent":%s,"c357_sent":%s,"c5a8_sent":%s,"state_restored":%s,"service_restart_requested":%s,"service_restart_verified":%s,"mqtt_isolation_requested":%s,"mqtt_isolated":%s,"boot_id":"%s","heartbeat_uptime":%s,"last_transfer_uptime":%s,"last_ota_uptime":%s,"last_gdb_uptime":%s,"completion_started_uptime":%s,"tracing_stop_since_uptime":%s,"board_success_confirmed":%s,"cleanup_confirmed":%s,"board_success_reported":%s,"board_success_report_step":%s,"target_version_confirmed":%s,"c36e_conflict":%s,"target_version_source":"%s","started_uptime":%s,"gdb_event_count":%s,"completion_recovery_scope":"%s","display_evidence_only_supported":true,"service_identity":"%s"}\n' \
         "$SCHEMA" "$RUN_ID" "$state" "$phase" "$terminal" "$PROGRESS" "$OFFSET" "$LENGTH" \
         "$TRANSFER_STARTED" "$ORIGINAL_AUTH" "$ABORT_ALLOWED" "$RECOVERY" "$RECOVERY_ATTEMPTS" "$RESUME_BASELINE_OFFSET" "$RECOVERY_DEADLINE_AT" \
         "$(json_escape "$reason")" "$(json_escape "$detail")" "$RESULT_TYPE" "$$" "$HOOK_PID" "$SERVICE_PID" \
         "$STARTED_AT" "$now" "$now" "$PACKAGE_SHA" "$FIRMWARE_SHA" "$BOARD_STEP" "$C36E_SEEN" "$C36E_STATUS" \
         "$C36E_INITIAL_STATUS" "$C36E_LAST_STATUS" "$C36E_EVENT_COUNT" "$C36E_DUPLICATE_COUNT" "$C350_SENT" "$C357_SENT" "$C5A8_SENT" "$STATE_RESTORED" \
         "$SERVICE_RESTART_REQUESTED" "$SERVICE_RESTART_VERIFIED" "$MQTT_ISOLATION_REQUESTED" "$MQTT_ISOLATED" \
-        "$(json_escape "$BOOT_ID")" "${MONO_NOW:-0}" "${LAST_TRANSFER_UPTIME:-0}" "${LAST_OTA_UPTIME:-0}" "${LAST_GDB_UPTIME:-0}" "${FINALIZE_SINCE:-0}" "${TRACE_SINCE:-0}" "${BOARD_SUCCESS_CONFIRMED:-false}" "${CLEANUP_CONFIRMED:-false}" "${BOARD_SUCCESS_REPORTED:-false}" "${BOARD_SUCCESS_REPORT_STEP:-0}" "${TARGET_VERSION_CONFIRMED:-false}" "${C36E_CONFLICT:-false}" "${TARGET_VERSION_SOURCE:-}" "${STARTED_UPTIME:-0}" "${GDB_EVENT_COUNT:-0}" "$COMPLETION_RECOVERY_SCOPE" > "$tmp" || return 1
+        "$(json_escape "$BOOT_ID")" "${MONO_NOW:-0}" "${LAST_TRANSFER_UPTIME:-0}" "${LAST_OTA_UPTIME:-0}" "${LAST_GDB_UPTIME:-0}" "${FINALIZE_SINCE:-0}" "${TRACE_SINCE:-0}" "${BOARD_SUCCESS_CONFIRMED:-false}" "${CLEANUP_CONFIRMED:-false}" "${BOARD_SUCCESS_REPORTED:-false}" "${BOARD_SUCCESS_REPORT_STEP:-0}" "${TARGET_VERSION_CONFIRMED:-false}" "${C36E_CONFLICT:-false}" "${TARGET_VERSION_SOURCE:-}" "${STARTED_UPTIME:-0}" "${GDB_EVENT_COUNT:-0}" "$COMPLETION_RECOVERY_SCOPE" "$SERVICE_IDENTITY" > "$tmp" || return 1
     mv "$tmp" "$STATUS" || return 1
 }
 
@@ -541,7 +546,7 @@ start_service_direct() {
 
 start_resume_hook() {
     test -f "$HOOK_STATUS" && cp "$HOOK_STATUS" "$RUN_DIR/hook-status.pre-recovery-$RECOVERY_ATTEMPTS.json" 2>/dev/null || true
-    rm -f "$HOOK_STATUS"
+    rm -f "$HOOK_STATUS" "$HOOK_STATUS.exit"
     "$SHELL_BIN" "$HOOK" resume --build-id "$EXPECTED_BUILD" --status "$HOOK_STATUS" --allow-publish 0023,0053,0083 >> "$HOOK_LOG" 2>&1 &
     HOOK_PID=$!
     printf '%s\n' "$HOOK_PID" > "$RUN_DIR/hook.pid"
@@ -933,6 +938,7 @@ display_confirmation_ready() {
 }
 
 confirm_display_action() {
+    control_lock_or_exit 110
     test "$#" = 3 || exit 110
     wire=$3
     case "$wire" in [0-9][0-9][0-9][0-9]) ;; *) exit 110 ;; esac
@@ -955,6 +961,7 @@ confirm_display_action() {
 }
 
 recover_communication_action() {
+    control_lock_or_exit 110
     completion_control_identity || exit 110
     runner_identity "$(cat "$PID_FILE")" "$RUN_ID" && exit 110
     load_status_state
@@ -964,6 +971,7 @@ recover_communication_action() {
 }
 
 reboot_check_action() {
+    control_lock_or_exit 110
     completion_recovery_enabled || exit 110
     completion_control_identity || exit 110
     runner_identity "$(cat "$PID_FILE")" "$RUN_ID" && exit 110
@@ -995,6 +1003,7 @@ reboot_check_action() {
 }
 
 reboot_complete_action() {
+    control_lock_or_exit 110
     completion_recovery_enabled || exit 110
     completion_control_identity || exit 110
     load_status_state
@@ -1051,7 +1060,7 @@ EOF
     if test "$C36E_EVENT_COUNT" -gt 0; then
         C36E_STATUS=$C36E_LAST_STATUS C36E_SEEN=true
     fi
-    if test "${BOARD_SUCCESS_REPORTED:-false}" = true; then
+    if test "${BOARD_SUCCESS_REPORTED:-false}" = true && service_identity_current; then
         current_step=$(read_process_u8 "$SERVICE_PID" "$BOARD_OTA_STEP_ADDR" 2>/dev/null)
         case "$current_step" in ''|*[!0-9]*) ;; *) BOARD_STEP=$current_step ;; esac
     fi
@@ -1185,7 +1194,7 @@ run_action() {
             ;;
     esac
     start_http || terminal_result failed failed staging 82 local_http_failed "Local firmware HTTP staging verification failed."
-    rm -f "$HOOK_STATUS" "$HOOK_STATUS.c36e" "$HOOK_STATUS.gdb-events" "$ABORT"
+    rm -f "$HOOK_STATUS" "$HOOK_STATUS.c36e" "$HOOK_STATUS.gdb-events" "$HOOK_STATUS.exit" "$ABORT"
     args="run --build-id $EXPECTED_BUILD --command $COMMAND --status $HOOK_STATUS --allow-publish 0023,0053,0083"
     test "$ISOLATE_MQTT" = true && args="$args --isolate-mqtt"
     "$SHELL_BIN" "$HOOK" $args >> "$HOOK_LOG" 2>&1 &
@@ -1357,27 +1366,106 @@ run_action() {
     done
 }
 
+process_identity() {
+    # "pid:start-ticks" from /proc/PID/stat; empty ticks for a vanished PID.
+    # Distinguishes a reused PID from the process originally observed.
+    pi_ticks=$(awk '{print $22}' "/proc/$1/stat" 2>/dev/null || true)
+    case "$pi_ticks" in ''|*[!0-9]*) pi_ticks= ;; esac
+    printf '%s:%s\n' "$1" "$pi_ticks"
+}
+
+service_identity_current() {
+    # Unknown or not-yet-refreshed identity keeps the previous behaviour; a
+    # recorded identity for THIS pid must still match (no PID reuse).
+    case "$SERVICE_IDENTITY" in
+        "$SERVICE_PID":?*) test "$(process_identity "$SERVICE_PID")" = "$SERVICE_IDENTITY" ;;
+        *) return 0 ;;
+    esac
+}
+
+CONTROL_LOCK=$RUN_DIR/control.lock
+CONTROL_LOCK_HELD=false
+
+control_lock_owner() {
+    printf '%s %s\n' "$(process_identity "$$")" "$(boot_fingerprint)"
+}
+
+control_lock_acquire() {
+    # Serializes classify finalization and every completion/recovery action
+    # of this run. mkdir is atomic; a lock is reaped only when its recorded
+    # owner is provably gone (other boot or other process identity), and only
+    # while holding a second lock that is itself never reaped automatically.
+    if ! mkdir "$CONTROL_LOCK" 2>/dev/null; then
+        mkdir "$CONTROL_LOCK.reap" 2>/dev/null || return 1
+        read -r cl_identity cl_boot cl_extra 2>/dev/null < "$CONTROL_LOCK/owner" || cl_identity=
+        if test -n "$cl_identity" && test -n "${cl_boot:-}" && test -z "${cl_extra:-}"; then
+            cl_pid=${cl_identity%%:*}
+            case "$cl_pid" in
+                ''|*[!0-9]*) ;;
+                *)
+                    if test "$cl_boot" != "$(boot_fingerprint)" ||
+                       test "$(process_identity "$cl_pid")" != "$cl_identity"; then
+                        rm -f "$CONTROL_LOCK/owner"
+                        rmdir "$CONTROL_LOCK" 2>/dev/null || true
+                    fi
+                    ;;
+            esac
+        fi
+        rmdir "$CONTROL_LOCK.reap" 2>/dev/null || true
+        mkdir "$CONTROL_LOCK" 2>/dev/null || return 1
+    fi
+    if ! control_lock_owner > "$CONTROL_LOCK/owner"; then
+        rmdir "$CONTROL_LOCK" 2>/dev/null || true
+        return 1
+    fi
+    CONTROL_LOCK_HELD=true
+}
+
+control_lock_release() {
+    test "$CONTROL_LOCK_HELD" = true || return 0
+    CONTROL_LOCK_HELD=false
+    test "$(cat "$CONTROL_LOCK/owner" 2>/dev/null)" = "$(control_lock_owner)" || return 0
+    rm -f "$CONTROL_LOCK/owner"
+    rmdir "$CONTROL_LOCK" 2>/dev/null || true
+}
+
+control_lock_or_exit() {
+    control_lock_acquire || { echo "ERROR: another completion or recovery action is active for this run" >&2; exit "$1"; }
+    trap control_lock_release EXIT
+}
+
 late_hook_completion_verified() {
     # Issue #71: the completion watchdogs stop the supervisor while its hook
     # may still be alive, e.g. after a transient debugger stall. If that hook
     # later finishes on its own, re-apply the UNCHANGED strict success
-    # boundary. This never signals, detaches, restarts or reflashes anything.
+    # boundary of run_action. Caller holds the control lock. This never
+    # signals, detaches, restarts or reflashes anything.
     case "$(cat "$RUN_DIR/completion-guard" 2>/dev/null)" in
         debugger_tracing_stalled|board_completion_timeout) ;;
         *) return 1 ;;
     esac
+    late_boot=$(boot_fingerprint)
+    test -n "$BOOT_ID" && test -n "$late_boot" && test "$BOOT_ID" = "$late_boot" || return 1
     test "$TRANSFER_STARTED" = true || return 1
-    late_hook_pid=$(status_number hook_pid)
-    case "$late_hook_pid" in ''|0|*[!0-9]*) return 1 ;; esac
-    late_hook_cmd=$(tr '\000' ' ' < "/proc/$late_hook_pid/cmdline" 2>/dev/null || true)
+    # Exit proof: written by the hook's EXIT trap only after its cleanup
+    # returned; it carries the same status wait() reports in run_action.
+    case "$STORED_HOOK_PID" in ''|0|*[!0-9]*) return 1 ;; esac
+    test -r "$HOOK_STATUS.exit" || return 1
+    late_rc= late_pid= late_extra=
+    read -r late_rc late_pid late_extra < "$HOOK_STATUS.exit" || return 1
+    test -z "$late_extra" && test "$late_pid" = "$STORED_HOOK_PID" && test "$late_rc" = 0 || return 1
+    late_hook_cmd=$(tr '\000' ' ' < "/proc/$STORED_HOOK_PID/cmdline" 2>/dev/null || true)
     case "$late_hook_cmd" in *"$HOOK"*) return 1 ;; esac
     HOOK_SNAPSHOT=$(cat "$HOOK_STATUS" 2>/dev/null || true)
     test "$(hook_string phase)" = success || return 1
     test "$(hook_bool terminal)" = true || return 1
     test "$(hook_number board_ota_step)" = 12 || return 1
-    late_service_pid=$(status_number service_pid)
+    # The run's service identity, never the currently running process.
+    case "$STORED_SERVICE_PID" in ''|0|*[!0-9]*) return 1 ;; esac
+    case "$SERVICE_IDENTITY" in "$STORED_SERVICE_PID":?*) ;; *) return 1 ;; esac
     completion_control_identity || return 1
-    test "$SERVICE_PID" = "$late_service_pid" || return 1
+    test "$SERVICE_PID" = "$STORED_SERVICE_PID" || return 1
+    test "$(process_identity "$SERVICE_PID")" = "$SERVICE_IDENTITY" || return 1
     test "$BOARD_SUCCESS_REPORTED" = true || return 1
     test "$C36E_CONFLICT" = false || return 1
     test "$C36E_LAST_STATUS" = 5 || return 1
@@ -1398,14 +1486,16 @@ late_hook_completion_verified() {
 }
 
 finalize_late_hook_success() {
+    # Caller holds the control lock. Status first: if persisting fails,
+    # persistence_failure keeps the OTA lock and HTTP staging for diagnosis.
     BOARD_SUCCESS_CONFIRMED=true CLEANUP_CONFIRMED=true ABORT_ALLOWED=false
-    RESULT_TYPE=success PROGRESS=100 HOOK_PID=$late_hook_pid MQTT_ISOLATED=false
+    RESULT_TYPE=success PROGRESS=100 HOOK_PID=$STORED_HOOK_PID MQTT_ISOLATED=false
     if test "${RECOVERY_ATTEMPTS:-0}" -gt 0; then RECOVERY=completed; else RECOVERY=not-required; fi
     version_evidence || true
-    stop_http
-    must_write_status completed success true "" "Hook finished after the completion guard; mainboard success, final step 12 and debugger detach were verified afterwards."
+    must_write_status completed success true "" "Hook finished after the completion guard; mainboard success, final step 12, hook exit 0 and debugger detach were verified afterwards."
     cp "$STATUS" "$RESULT.tmp.$$" 2>/dev/null && mv "$RESULT.tmp.$$" "$RESULT" 2>/dev/null || persistence_failure
     log_event "late terminal result=success after completion guard $(cat "$RUN_DIR/completion-guard" 2>/dev/null)"
+    stop_http
     # The guarded runner is gone; clear only this run's lock with a dead owner.
     if test -d "$LOCK" && test "$(cat "$LOCK/run_id" 2>/dev/null)" = "$RUN_ID"; then
         lock_pid=$(cat "$LOCK/pid" 2>/dev/null || true)
@@ -1438,9 +1528,17 @@ classify_action() {
         if test "$(status_string phase)" = recovery-required; then
             # A guarded runner can exit before a delayed board message arrives.
             # Refresh evidence only; never signal, restart, resume or drop lock.
+            # A parallel status read or recovery action owns the run: skip.
+            control_lock_acquire || exit 0
+            trap control_lock_release EXIT
+            test "$(status_bool terminal)" = true && exit 0
+            test "$(status_string phase)" = recovery-required || exit 0
+            load_status_state
             previous_count=$C36E_EVENT_COUNT previous_conflict=$C36E_CONFLICT
             MONO_NOW=$(uptime_seconds)
-            SERVICE_PID=$(single_service_pid) || SERVICE_PID=0
+            # Keep the run's own service PID/identity; a restarted service must
+            # stay detectable and must never be read as the original process.
+            SERVICE_PID=$STORED_SERVICE_PID
             observe_board_events
             if test "$C36E_EVENT_COUNT" != "$previous_count" || test "$C36E_CONFLICT" != "$previous_conflict"; then
                 must_write_status running recovery-required false completion_evidence_updated "Late board evidence recorded; LTE cleanup remains unconfirmed and the lock is retained."
