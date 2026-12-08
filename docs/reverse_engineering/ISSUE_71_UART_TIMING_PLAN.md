@@ -197,3 +197,7 @@ Reset unter `/home/lte/issue71-timing-before` gesichert. Dessen Abschluss-
 Watchdog bestätigt `board_completion_timeout`, C36E5 bei Step6; der im Status
 gehaltene Offset ist ausdrücklich nicht mit einem frischen OTA_INFO-Read
 gleichzusetzen.
+
+## CI-Bereinigung und V1.2-Folgelauf (08.12.2026)
+
+Lauf 03 erreichte vollständigen Transfer, C36E5/Step12, reguläre Finish-Breakpoints und GDB-Detach. QEMU-Trace belegt rund 47 Minuten weitere Aktivität desselben Dienstes; der spätere PID-Wechsel passt zum 3600-s-Szenariolimit. Der Runner meldete dennoch detach_unconfirmed; Ursache weiterhin offen, kein terminaler Gesamterfolg. Die CI-Korrekturen aktualisieren historische GUI-/Build-Erwartungen, isolieren Prozessfixtures und vervollständigen den Legacy-ADB-Simulator. Keine Änderung der produktiven OTA-Sicherheitsbedingungen.

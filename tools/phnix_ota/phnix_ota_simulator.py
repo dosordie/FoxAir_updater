@@ -253,8 +253,6 @@ def helper_run() -> int:
     if scenario == "helper-exit":
         pid_file.unlink(missing_ok=True)
         return 23
-    set_status("accepted", armed=True, active=True)
-    time.sleep(0.25)
     set_status("c350")
     if scenario == "same-version":
         time.sleep(0.25)
@@ -268,6 +266,7 @@ def helper_run() -> int:
         return 0
     if scenario == "stall-c350":
         return wait_for_hold(pid_file)
+    set_status("accepted", armed=True, active=True)
     time.sleep(0.25)
     set_status("c357")
     time.sleep(0.25)
@@ -485,16 +484,19 @@ def shell(command: str) -> tuple[int, bytes]:
     if command.startswith("test -f /tmp/phnix_ota_hook/run.active"):
         state = json.loads((sim_home() / "runtime.json").read_text(encoding="utf-8"))
         return 0, (b"0\n" if state.get("running") else b"1\n")
-    if command.startswith("test -f /tmp/phnix_ota_hook/transfer-started"):
-        return 0, b"1\n"
-    if command.startswith("test -f /tmp/phnix_ota_hook/injection-started"):
-        return 0, b"1\n"
+    if command in {
+        "test -f /tmp/phnix_ota_hook/transfer-started; echo $?",
+        "test -f /tmp/phnix_ota_hook/injection-started; echo $?",
+        "test -f /tmp/phnix_ota_hook/original-service-owns; echo $?",
+    }:
+        marker = command.split()[2].rstrip(";")
+        return 0, (b"0\n" if root_path(marker).is_file() else b"1\n")
     if command == "test -e /data/phnix_ota_runtime_hook; echo $?":
         return 0, (b"0\n" if root_path("/data/phnix_ota_runtime_hook").exists() else b"1\n")
     if command.startswith("iptables -S OUTPUT"):
         state = json.loads((sim_home() / "runtime.json").read_text(encoding="utf-8"))
         return 0, (b"-A OUTPUT -o sim0 -p tcp --dport 1883 -j DROP\n" if state.get("cloud_blocked") else b"")
-    if command.startswith("test -f /tmp/phnix_ota_httpd.pid"):
+    if command == "test -f /tmp/phnix_ota_httpd.pid; echo $?":
         state = json.loads((sim_home() / "runtime.json").read_text(encoding="utf-8"))
         return 0, (b"0\n" if state.get("httpd") else b"1\n")
     if command.startswith("ls -A /data/phnix_local_ota"):

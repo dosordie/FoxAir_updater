@@ -273,6 +273,7 @@ class DtuOtaPackageTests(unittest.TestCase):
     def test_qemu_watchdog_restarts_only_after_external_service_death(self):
         with (
             mock.patch.object(qemu_work_lab_backend, "_ota_restart_blocked", return_value=False),
+            mock.patch.object(qemu_work_lab_backend, "_intentional_stop_active", return_value=False),
             mock.patch.object(
                 qemu_work_lab_backend, "_schedule_idle_service_restart",
             ) as restart,
@@ -350,7 +351,9 @@ class DtuOtaPackageTests(unittest.TestCase):
         try:
             with mock.patch.object(
                 qemu_work_lab_backend, "_schedule_idle_service_restart",
-            ) as restart:
+            ) as restart, mock.patch.object(
+                qemu_work_lab_backend, "_ota_restart_blocked", return_value=False
+            ):
                 observed = qemu_work_lab_backend._service_watchdog_transition((4200,), ())
                 self.assertEqual(observed, ())
                 restart.assert_not_called()
@@ -366,7 +369,9 @@ class DtuOtaPackageTests(unittest.TestCase):
                 marker.write_text(str(time.time() + 60), encoding="ascii")
                 with mock.patch.object(
                     qemu_work_lab_backend, "_schedule_idle_service_restart"
-                ) as restart:
+                ) as restart, mock.patch.object(
+                    qemu_work_lab_backend, "_ota_restart_blocked", return_value=False
+                ):
                     observed = qemu_work_lab_backend._service_watchdog_transition((4100,), ())
                 self.assertEqual(observed, ())
                 restart.assert_not_called()
@@ -506,10 +511,12 @@ class DtuOtaPackageTests(unittest.TestCase):
             (runner / "active.lock/run_id").write_text("old-run", encoding="utf-8")
             unrelated = root / "data/keep-me"
             unrelated.write_text("safe", encoding="utf-8")
-            with mock.patch.object(
-                qemu_work_lab_backend,
-                "root_path",
-                side_effect=lambda remote: root / remote.lstrip("/"),
+            with (
+                mock.patch.object(
+                    qemu_work_lab_backend, "root_path",
+                    side_effect=lambda remote: root / remote.lstrip("/"),
+                ),
+                mock.patch.object(Path, "iterdir", return_value=iter(())),
             ):
                 qemu_work_lab_backend.reset_autonomous_runner_state()
             self.assertFalse(runner.exists())
