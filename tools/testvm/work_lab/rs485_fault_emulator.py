@@ -22,6 +22,7 @@ class DtuFrameStream:
     """Split fragmented/coalesced DTU requests without dropping trailing frames."""
     def __init__(self):
         self.pending = bytearray()
+        self.invalid_frames = 0
 
     def feed(self, data):
         self.pending.extend(data)
@@ -39,7 +40,10 @@ class DtuFrameStream:
             frame = bytes(self.pending[:size])
             del self.pending[:size]
             if crc16_modbus(frame[:-2]) != frame[-2:]:
-                raise RuntimeError('invalid DTU UART frame CRC')
+                # Like a Modbus receiver, ignore a damaged request without
+                # taking down the peer or losing subsequent complete frames.
+                self.invalid_frames += 1
+                continue
             yield frame
 
 
@@ -346,6 +350,7 @@ def main():
                     continue
                 from_app.write(data)
                 transcript.write(f"{time.time():.6f} DTU -> BOARD {data.hex(' ')}\n")
+                previous_invalid = stream.invalid_frames
                 for packet in stream.feed(data):
                     pending = bytearray(packet)
                     if not device_id_sent and DEVICE_INFO_REQUEST in pending:
@@ -708,6 +713,8 @@ def main():
                             )
                     elif len(pending) > 8192:
                         del pending[:-256]
+                if stream.invalid_frames != previous_invalid:
+                    transcript.write(f"{time.time():.6f} IGNORED invalid DTU UART CRC count={stream.invalid_frames}\n")
 
 
 

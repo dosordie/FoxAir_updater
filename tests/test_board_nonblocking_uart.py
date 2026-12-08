@@ -13,6 +13,13 @@ from tools.testvm.work_lab import rs485_fault_emulator as board
 
 
 class StreamTests(unittest.TestCase):
+    def test_bad_crc_is_ignored_without_losing_the_next_valid_request(self):
+        good = board.frame_with_crc(bytes.fromhex('63 10 c3 7b 00 02 04 00 63 00 03'))
+        bad = good[:-1] + bytes([good[-1] ^ 1])
+        stream = board.DtuFrameStream()
+        self.assertEqual(list(stream.feed(bad + good)), [good])
+        self.assertEqual(stream.invalid_frames, 1)
+
     def test_fragmented_and_coalesced_requests_preserve_every_frame(self):
         frames = [board.DEVICE_INFO_REQUEST, board.PRODUCT_KEY_ACK,
                   board.frame_with_crc(bytes.fromhex('63 10 c3 7b 00 02 04 00 63 00 03'))]

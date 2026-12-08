@@ -527,6 +527,17 @@ def _phnix_special(command: str) -> bool:
     )
 
 
+def _autonomous_namespace_command(command: str) -> bool:
+    # Recovery is a separate ADB invocation after the original runner exits.
+    # It needs the same private MQTT/GDB namespace as `run`, otherwise a
+    # successful detach cannot be verified against the actual local broker.
+    return bool(re.search(
+        r"(?:^|/)dtu_ota_supervisor\.sh['\"]?\s+"
+        r"(?:run|recover-communication|reboot-check|reboot-complete)(?:\s|$)",
+        command,
+    ))
+
+
 def _sandbox_command(command: str) -> list[str]:
     bwrap = os.environ.get("FOXAIR_FAKE_ADB_BWRAP", "/usr/bin/bwrap")
     if not Path(bwrap).is_file():
@@ -558,7 +569,7 @@ def _sandbox_command(command: str) -> list[str]:
     # Run only the autonomous supervisor in that same namespace so its
     # unmodified hook reaches the exact QEMU/GDB path used by the lab.  Other
     # fake-ADB commands retain the normal host namespace.
-    if "dtu_ota_supervisor.sh" in command and " run " in command:
+    if _autonomous_namespace_command(command):
         # The uploaded production hook must remain byte-identical for package
         # verification.  Overlay only its debugger executable inside this
         # VM-only bubblewrap process.  The wrapper converts the two parser
