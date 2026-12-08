@@ -366,6 +366,9 @@ fi
     # VM only: avoid qemu-user clone/exec crashes caused by the original
     # concurrent hardware system() calls from the service. Never used on DTU.
     qemu_env=(-E LD_PRELOAD=/lib/libfoxair_qemu_system_shim.so)
+    if [[ "${AUTONOMOUS_DTU_RUNNER:-0}" == 1 && "$app_path" == /data/phnixIot4G.tls-lab && "${LAB_QEMU_SIGFPE_COMPAT:-1}" == 1 ]]; then
+      qemu_env+=(-E FOXAIR_QEMU_SIGFPE_COMPAT=1)
+    fi
   fi
   if [[ "${AUTONOMOUS_DTU_RUNNER:-0}" == 1 ]]; then
     # Start stopped on the QEMU remote-GDB socket. The production DTU runtime

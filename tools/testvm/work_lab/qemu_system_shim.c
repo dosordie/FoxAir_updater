@@ -18,6 +18,24 @@ typedef unsigned int size_t;
 #define O_CREAT 64
 #define O_TRUNC 512
 
+typedef void (*signal_handler)(int);
+extern char *getenv(const char *name);
+extern signal_handler signal(int number, signal_handler handler);
+
+/* The existing QEMU GDB script suppresses the lab-only software SIGFPE.
+ * Keep that explicit lab policy after debugger detach as well. Otherwise
+ * identical guest arithmetic kills QEMU immediately after a valid finish,
+ * and its idle watchdog changes the service identity before verification.
+ * Only run_scenario_lab.sh sets this flag for the isolated TLS-lab guest;
+ * physical DTUs never load this library. SIGKILL/TERM faults stay effective.
+ */
+__attribute__((constructor)) static void lab_signal_compat(void)
+{
+    const char *enabled = getenv("FOXAIR_QEMU_SIGFPE_COMPAT");
+    if (enabled && enabled[0] == '1' && enabled[1] == 0)
+        (void)signal(8, (signal_handler)1); /* SIGFPE, SIG_IGN */
+}
+
 static int command_is(const char *text, const char *expected)
 {
     if (!text || !expected || !*expected)

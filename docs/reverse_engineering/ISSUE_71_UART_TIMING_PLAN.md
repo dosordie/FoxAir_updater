@@ -165,6 +165,32 @@ jetzt die tatsächlichen OTA_INFO-Bytes **vor** dem Crash samt unabhängig
 berechneter CRC, Offset und Länge. Erst tatsächlicher erneuter Offsetfortschritt
 gilt als Resume; C544 oder eine neue PID allein reichen nicht.
 
+## V1.2-Abschluss: SIGFPE nach Detach
+
+Die Wiederholung mit korrigiertem Dateishim setzte nach Crash bei 10 % korrekt
+fort: gültige Persistenz vor/nach Prozessstart, C544 nach 80 s, danach
+`resume confirmed baseline=30576 offset=30912`. Anschließend vollständige
+292986/292986, C36E5 bei Step12 und beide regulären Finish-Breakpoints.
+Der Cleanup blieb jedoch **zu Recht** gesperrt: Nach Detach sendete der Gast
+sich SIGFPE (`tgkill`, SI_TKILL), QEMU endete und der VM-Watchdog ersetzte die
+PID. Ergebnis `service_identity_changed`, kein terminaler Gesamterfolg.
+Forensik: `/home/lte/issue71-timing-before/v12-postfinish-sigfpe`.
+
+Die bereits dokumentierte QEMU-SIGFPE-Kompatibilität bestand bisher nur während
+der GDB-Verbindung. Für den autonomen TLS-Lab-Gast gilt sie nun auch nach dem
+Detach: ausschließlich der VM-Preload-Shim installiert bei explizitem
+`FOXAIR_QEMU_SIGFPE_COMPAT=1` SIG_IGN für SIGFPE. Der Lab-Starter setzt diesen
+Schalter nur für den autonomen `.tls-lab`-Prozess; mit
+`LAB_QEMU_SIGFPE_COMPAT=0` lässt sich diese Kompatibilität zum Debuggen abschalten.
+Kein zweiter Debugger wird dauerhaft verbunden gehalten.
+
+Das ist eine dokumentierte **Simulationsabweichung**, keine Aussage, dass ein
+SIGFPE auf echter DTU gefahrlos wäre. Das physische Signalverhalten und die
+produktive PID-/Cleanup-Prüfung bleiben unverändert. Der native C-Test prüft
+separate harmlose Prozesse: ohne Flag SIGFPE tödlich, mit Flag SIGFPE ignoriert,
+SIGTERM weiterhin tödlich. `service-crash` verwendet unverändert SIGKILL.
+Der SIGFPE-/Identitätsfall selbst bleibt als negativer Guard-Test archiviert.
+
 Der vorherige Benutzerlauf `20261208-143021-7500`, inklusive Payload,
 temporärer Display-Datei und regulärer Diagnose-/UART-Dateien, wurde vor dem
 Reset unter `/home/lte/issue71-timing-before` gesichert. Dessen Abschluss-

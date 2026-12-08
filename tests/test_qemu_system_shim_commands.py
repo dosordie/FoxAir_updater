@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import signal
 
 SOURCE = Path(os.environ.get('FOXAIR_QEMU_SHIM_SOURCE', str(
     Path(__file__).resolve().parents[1] / 'tools/testvm/work_lab/qemu_system_shim.c'
@@ -13,6 +14,23 @@ SOURCE = Path(os.environ.get('FOXAIR_QEMU_SHIM_SOURCE', str(
 
 @unittest.skipUnless(os.name != 'nt' and shutil.which('cc'), 'native C compiler required')
 class ShimCommandTests(unittest.TestCase):
+    def test_signal_compat_is_explicit_and_does_not_hide_term_crashes(self):
+        source = SOURCE.read_text().split('static int command_is(', 1)[0]
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)/'signal.c'
+            binary = Path(temp)/'signal'
+            # Disposable test processes only, no modem or QEMU under test.
+            path.write_text(source + '\nextern int raise(int); int main(int n, char **v) { (void)v; raise(n > 1 ? 15 : 8); return 0; }\n')
+            subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', str(path), '-o', str(binary)], check=True, capture_output=True)
+            import resource
+            def no_core():
+                resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+            env = {**os.environ, 'FOXAIR_QEMU_SIGFPE_COMPAT': '0'}
+            self.assertEqual(subprocess.run([str(binary)], env=env, preexec_fn=no_core).returncode, -signal.SIGFPE)
+            env['FOXAIR_QEMU_SIGFPE_COMPAT'] = '1'
+            self.assertEqual(subprocess.run([str(binary)], env=env, preexec_fn=no_core).returncode, 0)
+            self.assertEqual(subprocess.run([str(binary), 'term'], env=env, preexec_fn=no_core).returncode, -signal.SIGTERM)
+
     def test_only_exact_original_mutations_touch_the_ota_files(self):
         source = SOURCE.read_text()
         # ARM svc wrappers are architecture-specific; execute the unchanged
