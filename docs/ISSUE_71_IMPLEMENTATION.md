@@ -214,3 +214,33 @@ Debugger noch terminales Ergebnis. Die bisherigen Step-12-Recovery-Gates
 bleiben zwingend, auch bei bestätigter Version. Eine alternative aktive
 Recovery ist nicht freigegeben; unabhängiger Board-Abschlussnachweis und
 dynamische Abnahme beider Varianten sind weiterhin offen (Issue #71).
+
+## Lab-Folgeschritt – C544 und Simulator-Abschluss
+
+Die bisherige C544-Probe hatte im QEMU-Skript eine unaufgelöste Symbolreferenz,
+weil dort bewusst kein ELF geladen war. Beide Hooks lösen den Handler nun
+zuerst offline aus dem bereits SHA256-geprüften Original-ELF auf; V1.2 prüft
+zusätzlich die dokumentierte Adresse 0x1C1BC. Kein Remote-Attach bei fehlender
+oder mehrdeutiger Adresse; die Remote-Sitzung verwendet nur die numerische
+Adresse. Die QEMU-Reattach-/SIGINT-Semantik bleibt separat abzunehmen.
+
+Für einen gezielten **Lab-Test** kann der Marker
+`/data/foxair-lab-c544-observe` gesetzt werden. Nur zusammen mit der vorhandenen
+TLS-Lab-Datei und passender QEMU-Prozesskommandozeile wird nach C36E5 eine
+zusätzliche C544-Beobachtung im laufenden Hook aktiviert. Der rohe 26-Byte-
+Payload wird runlokal als `hook-status.json.lab-c544` gesichert, ohne Register,
+Step, Cleanup- oder Neustartfreigaben zu verändern. Der Marker ist standardmäßig
+nicht gesetzt; kein neuer Breakpoint bei gewöhnlichen Updates. Dies ist nur
+Diagnoseevidenz, **keine automatische Versionsbestätigung oder Recovery-
+Autorisierung**. Liegt C544 erst nach normalem Detach, bleibt sie aus; weder
+Detach verzögern noch daraus einen Fehlschlag ableiten. Dynamische Abnahme
+für beide Builds offen; Marker anschließend entfernen.
+
+Der Board-Simulator wertet C37B für Status 3/5 nur noch bei exakt passendem,
+CRC-korrektem Frame (SSID und Status) aus. Falsche Quittierungen dürfen die
+simulierte Promotion nicht fortsetzen. Die letzte C371-Quittierung mit ackB=2
+ist nur ein Board-seitiger Sendenachweis; der tatsächliche persistierte
+DTU-Offset bleibt separat zu messen. Das ist besonders wichtig beim beobachteten
+Step-6-Fall (letzter persistierter Offset 292824 bei Länge 292986). Noch nicht
+bewiesen ist, ob der letzte C371 beim DTU-Worker verloren ging oder ein anderer
+Ablauf den Step-6→12-Übergang verhindert hat.

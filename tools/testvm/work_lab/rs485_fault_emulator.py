@@ -380,11 +380,29 @@ def main():
                     transcript.write(f"{time.time():.6f} BOARD -> DTU c36c-cancel-ack {cancel.hex(' ')}\n")
                     pending.clear()
                 elif completion_state in {"wait-status3-ack", "wait-status5-ack"} and b"\x63\x10\xc3\x7b" in pending:
+                    # Only the complete, CRC-checked FC10 ACK for the expected
+                    # SSID and status can advance the simulated board.
+                    marker = pending.find(b"\x63\x10\xc3\x7b")
+                    if marker:
+                        del pending[:marker]
+                    if len(pending) < 13:
+                        continue
+                    ack = bytes(pending[:13])
+                    del pending[:13]
+                    expected_status = 3 if completion_state == "wait-status3-ack" else 5
+                    expected_ack = frame_with_crc(
+                        bytes.fromhex("6310c37b0002040063") + expected_status.to_bytes(2, "big")
+                    )
+                    if ack != expected_ack:
+                        transcript.write(
+                            f"{time.time():.6f} IGNORED unexpected c37b-status-ack "
+                            f"expected={expected_status} {ack.hex(' ')}\n"
+                        )
+                        continue
                     transcript.write(
                         f"{time.time():.6f} DTU -> BOARD c37b-status-ack "
-                        f"for={completion_state} {pending.hex(' ')}\n"
+                        f"for={completion_state} {ack.hex(' ')}\n"
                     )
-                    pending.clear()
                     if completion_state == "wait-status3-ack":
                         # Keep Status 3 visible for at least one 2-second host
                         # poll before promotion begins.
@@ -504,9 +522,9 @@ def main():
                     if payload != expected_padded:
                         raise RuntimeError(f"firmware mismatch at block {block}")
                     reconstructed.extend(payload[:len(expected)])
-                    # The original normal acceptance path uses ackB=1 even for
-                    # the short final block. This advances 287448 by the full
-                    # negotiated 168 bytes to the persisted EOF offset 287616.
+                    # Intermediate blocks use ackB=1; the final block uses
+                    # ackB=2. This records the board's sent ACK, not proof
+                    # that the DTU consumed it or persisted the EOF offset.
                     first_block_seen += 1 if block == 1 else 0
                     if args.fault_scenario == "no-block-ack":
                         transcript.write(f"{time.time():.6f} FAULT no ACK for block={block}\n")
@@ -561,7 +579,7 @@ def main():
                         transcript.write(
                             f"{time.time():.6f} VERIFIED final-block offset_before={start} "
                             f"real_bytes={len(expected)} ff_padding={block_size-len(expected)} "
-                            f"offset_after_ack={start+block_size} ackB={ack_b}\n"
+                            f"expected_dtu_eof_offset={offered_size} ackB={ack_b}\n"
                             f"{time.time():.6f} VERIFIED transfer-complete bytes={len(reconstructed)} "
                             f"sha256={digest}; awaiting status 3/5 acknowledgements\n"
                         )

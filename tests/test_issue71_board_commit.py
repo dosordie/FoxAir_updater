@@ -64,8 +64,17 @@ class BoardCommitTests(unittest.TestCase):
                         header = bytes.fromhex("6310c5a80057a800630002") + block.to_bytes(2, "big")
                         exchange(board.frame_with_crc(header + data), b"\x63\x10\xc3\x71")
                     ack3 = board.frame_with_crc(bytes.fromhex("6310c37b00020400630003"))
+                    # Wrong C37B status must not advance promotion.
+                    wrong_ack = board.frame_with_crc(bytes.fromhex("6310c37b00020400630004"))
+                    os.write(master, wrong_ack)
+                    time.sleep(.3)
+                    exchange(board.SOFTWARE_INFO_REQUEST, board.board_software_info_frame("0034"))
                     exchange(ack3, board.C36E_STATUS_5)
                     ack5 = board.frame_with_crc(bytes.fromhex("6310c37b00020400630005"))
+                    # A CRC-invalid status-5 acknowledgement must not commit.
+                    os.write(master, ack5[:-1] + bytes([ack5[-1] ^ 1]))
+                    time.sleep(.3)
+                    exchange(board.SOFTWARE_INFO_REQUEST, board.board_software_info_frame("0034"))
                     exchange(ack5, board.board_software_info_frame("0033"))
                     exchange(board.SOFTWARE_INFO_REQUEST, board.board_software_info_frame("0033"))
                 finally:
