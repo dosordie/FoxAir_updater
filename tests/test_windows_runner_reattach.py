@@ -19,7 +19,7 @@ def bind_methods(harness):
         user_gui=SimpleNamespace(runner=SimpleNamespace(legacy=SimpleNamespace(
             MainWindow=SimpleNamespace(_done=cleanup)))),
     )
-    for name in ("_attach_existing_run_after_prepare", "_ensure_attached_run_monitoring"):
+    for name in ("_attach_existing_run_after_prepare", "_ensure_attached_run_monitoring", "_apply_located_run"):
         method = next(n for n in CLASS.body if isinstance(n, ast.FunctionDef) and n.name == name)
         exec(compile(ast.Module(body=[method], type_ignores=[]), str(SOURCE), "exec"), scope)
         setattr(harness, name, scope[name].__get__(harness))
@@ -70,3 +70,32 @@ class ReattachTests(unittest.TestCase):
         text = SOURCE.read_text(encoding="utf-8")
         self.assertIn('if op == "runner-prepare" and self._attach_existing_run_after_prepare(code, output):', text)
         self.assertIn("self._ensure_attached_run_monitoring(status)", text)
+
+
+    def test_direct_status_discovery_uses_same_explicit_status_as_preflight(self):
+        self.assertTrue(self.gui._apply_located_run({"ok": True, "run_id": "run-123"}))
+        self.gui._run_runner.assert_called_once_with("runner-status", "status", "--run-id", "run-123")
+        self.assertFalse(self.gui._runner_autostart_after_prepare)
+        self.assertIsNone(self.gui._runner_prepared_manifest)
+
+    def test_invalid_discovery_never_starts_or_reads_another_run(self):
+        for result in (None, {}, {"ok": True, "run_id": "../bad"}, {"ok": True, "run_id": ".."},
+                       {"ok": False, "run_id": "run-123"}):
+            self.assertFalse(self.gui._apply_located_run(result))
+        self.gui._run_runner.assert_not_called()
+
+    def test_cli_has_read_only_discovery_command(self):
+        from updater.dtu_ota.cli import build_parser, main
+        from unittest.mock import patch
+        from contextlib import redirect_stdout
+        from io import StringIO
+        self.assertEqual(build_parser().parse_args(["current-id"]).command, "current-id")
+        with patch("sys.argv", ["cli", "current-id"]), patch("updater.dtu_ota.cli.DtuOtaClient") as client:
+            client.return_value.current_run_id.return_value = "run-123"
+            output = StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(main(), 0)
+            self.assertEqual(json.loads(output.getvalue()), {"ok": True, "run_id": "run-123"})
+            client.return_value.status.assert_not_called()
+            client.return_value.prepare.assert_not_called()
+            client.return_value.start.assert_not_called()

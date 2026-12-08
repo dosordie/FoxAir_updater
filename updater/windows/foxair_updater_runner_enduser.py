@@ -30,6 +30,7 @@ class MainWindow(user_gui.MainWindow):
         "runner-start",
         "runner-status",
         "runner-current",
+        "runner-locate",
         "runner-abort",
         "runner-ack",
         "runner-cleanup",
@@ -99,15 +100,31 @@ class MainWindow(user_gui.MainWindow):
             layout.insertWidget(layout.indexOf(self.progress) + 1, self.recovery_wait_label)
         return widget
 
+    def _runner_status_run(self):
+        # Both visible status buttons use the same read-only discovery path.
+        self._reattach_ota()
+
     def _reattach_ota(self):
-        """Read status first; reconnect ADB only after a real transport failure."""
-        if self.busy:
+        """Find the existing run, then use the proven explicit status path."""
+        if self._defer_completion_click(self._reattach_ota) or self.busy:
             return
         if not self._require_adb():
             return
         self._manual_status_direct_attempt = True
         self._manual_status_reconnect_pending = False
-        self._run_runner("runner-current", "current")
+        self._run_runner("runner-locate", "current-id")
+
+    def _apply_located_run(self, result) -> bool:
+        if not isinstance(result, dict) or result.get("ok") is not True:
+            return False
+        run_id = result.get("run_id")
+        if not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,96}", run_id) or run_id in {".", ".."}:
+            return False
+        self._runner_autostart_after_prepare = False
+        self._runner_prepared_manifest = None
+        self._log(f"[DTU Runner] Gespeicherter Lauf gefunden: {run_id} – Status wird gelesen.")
+        self._run_runner("runner-status", "status", "--run-id", run_id)
+        return True
 
     @staticmethod
     def _runner_current_transport_error(status: dict | None, output: str) -> bool:
@@ -1077,7 +1094,7 @@ class MainWindow(user_gui.MainWindow):
         # Remote-ADB connection just to read runner state. Try the read-only
         # current command first. Only a genuine ADB transport error enters the
         # established reconnect -> devices check path, then retries once.
-        if op == "runner-current" and self._manual_status_direct_attempt:
+        if op in {"runner-current", "runner-locate"} and self._manual_status_direct_attempt:
             self._manual_status_direct_attempt = False
             status = self._runner_json(output)
             if code != 0 and self._runner_current_transport_error(status, output):
@@ -1092,6 +1109,24 @@ class MainWindow(user_gui.MainWindow):
                     )
                     self._run("reconnect", [str(adb), "reconnect"])
                 return
+
+        if op == "runner-locate":
+            result = self._runner_json(output)
+            if code != 0 and isinstance(result, dict) and result.get("error") == "DTU has no last_run_id":
+                # Preserve the existing normal no-history handling.
+                super()._done("runner-current", code, output)
+                return
+            user_gui.runner.legacy.MainWindow._done(self, "handled-result", code, output)
+            if code == 0 and self._apply_located_run(result):
+                return
+            self._log("[DTU Runner] Status konnte nicht eindeutig zugeordnet werden: " + str(output))
+            user_gui.QMessageBox.warning(
+                self, "Update-Status nicht verfügbar",
+                "Der gespeicherte Update-Status konnte nicht eindeutig gelesen werden. "
+                "Ein möglicherweise laufendes Update wird dadurch nicht unterbrochen. "
+                "Bitte die ADB-Verbindung prüfen und den Status erneut lesen.",
+            )
+            return
 
         reconnect_pending = self._manual_status_reconnect_pending
         super()._done(op, code, output)
@@ -1121,7 +1156,7 @@ class MainWindow(user_gui.MainWindow):
                 self._log(
                     "[ADB] Verbindung wieder verfügbar – Update-Status wird erneut gelesen."
                 )
-                self._run_runner("runner-current", "current")
+                self._run_runner("runner-locate", "current-id")
                 return
 
             # The inherited ADB handler may already have started one additional

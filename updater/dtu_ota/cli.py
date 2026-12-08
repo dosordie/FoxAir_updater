@@ -58,6 +58,7 @@ def build_parser() -> argparse.ArgumentParser:
                 help="read status.json only; do not run the DTU-side lost-run classifier",
             )
     commands.add_parser("current", aliases=["active"])
+    commands.add_parser("current-id", help="read only the existing run identity; no prepare/start/classify")
     for action in ("confirm-display", "recover-communication", "reboot-complete"):
         item = commands.add_parser(action, help="Issue 71: geprüfter Abschluss des bestehenden Laufs; kein neuer Flashstart")
         item.add_argument("--run-id", required=True)
@@ -101,6 +102,8 @@ def main() -> int:
             client.cleanup(args.run_id)
             print(json.dumps({"ok": True, "cleaned": True}))
             return 0
+        elif args.command == "current-id":
+            value = {"ok": True, "run_id": client.current_run_id()}
         elif args.command == "current":
             run_id = client.current_run_id()
             value = client.status(run_id)

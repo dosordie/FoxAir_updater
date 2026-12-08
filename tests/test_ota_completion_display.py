@@ -38,3 +38,8 @@ class CompletionDisplayTests(unittest.TestCase):
         self.assertEqual(message["headline"], "Firmwareupdate erfolgreich abgeschlossen.")
         self.assertEqual(message["cleanup"], "bestätigt")
         self.assertEqual(message["version"], "noch nicht bestätigt")
+
+    def test_guard_message_does_not_encourage_forced_restart(self):
+        message = completion_display({"board_success_reported": True, "recovery": "required", "board_ota_step": 6})
+        self.assertIn("keinen Neustart erzwingen", message["note"])
+        self.assertIn("nicht automatisch", message["version_note"])

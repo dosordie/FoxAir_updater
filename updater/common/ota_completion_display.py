@@ -23,8 +23,8 @@ def completion_display(status):
     elif status.get("recovery") == "required":
         headline = "Mainboard meldet Firmwareupdate erfolgreich."
         note = (
-            "Der Abschluss auf dem LTE-Modem konnte noch nicht bestätigt werden. "
-            "Wiederherstellung der Kommunikation erforderlich."
+            "Das LTE-Modem konnte den Abschluss nicht vollständig bestätigen. "
+            "Eine Prüfung bzw. Wiederherstellung ist erforderlich. Bitte keinen Neustart erzwingen."
         )
     else:
         headline = "Mainboard meldet Firmwareupdate erfolgreich."
@@ -37,7 +37,8 @@ def completion_display(status):
         "cleanup": "bestätigt" if cleanup else "noch nicht bestätigt",
         "version_note": (
             "" if version else
-            "Die laufende Zielversion muss über eine Versionsabfrage oder am Display bestätigt werden."
+            "Bitte die aktuell angezeigte Firmwareversion am Wärmepumpendisplay prüfen. "
+            "Eine fehlende Versionsbestätigung bedeutet nicht automatisch, dass das Update fehlgeschlagen ist."
         ),
     }
 

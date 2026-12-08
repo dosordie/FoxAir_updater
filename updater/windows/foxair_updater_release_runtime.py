@@ -118,6 +118,21 @@ class MainWindow(release.MainWindow):
             if run_id and getattr(self, "_completion_notice_run", None) != run_id:
                 self._completion_notice_run = run_id
                 self._log("[OK] " + message["headline"] + " " + message["note"])
+        # Transfer percentage is not a success indicator. On guarded recovery
+        # keep the percentage but mark the unresolved finish visibly.
+        if not hasattr(self, "_normal_progress_style"):
+            self._normal_progress_style = self.progress.styleSheet()
+        guarded = status.get("recovery") == "required"
+        self.progress.setStyleSheet(
+            self._normal_progress_style + "QProgressBar::chunk { background: #d97706; }"
+            if guarded else self._normal_progress_style
+        )
+        if guarded:
+            self._flow_title = "Firmwareupdate – Abschluss muss geprüft werden"
+            self._flow_steps.pop("runner-reattach", None)
+            self._set_step("runner-completion-guard", "warn",
+                           "Der LTE-Abschluss konnte nicht sicher bestätigt werden. Diagnosedaten bleiben erhalten.")
+            self._render_flow()
         self._buttons()
 
     def _schedule_terminal_auto_finalize(self, status: dict) -> None:
