@@ -313,3 +313,36 @@ Ausführende Shellregressionen prüfen beide Versionen einschließlich fremdem
 Paket, altem Boot, Zeit vor Laufstart/in der Zukunft, unvollständigem Kontext,
 falschem Ziel und widersprüchlichen Quellen. Dynamische Abnahme dieses neuen
 Inline-Kontexts noch offen; Entwicklungsartefakt dafür: `0.5.4-dev.11`.
+
+## Nachträglicher Abschluss nach Abschluss-Watchdog (Branch `claude/fervent-mayer-8d1vz9`)
+
+Die beiden Abschluss-Watchdogs (`debugger_tracing_stalled` nach 60 s Tracing-Stop,
+`board_completion_timeout` nach 900 s) beenden den Supervisor, während der Hook
+noch leben kann. Bisher beobachtete danach niemand mehr den Hook: Lief ein nur
+vorübergehend hängender GDB später regulär zu Ende, blieb der Lauf dauerhaft
+`recovery-required` mit gehaltener Sperre und HTTP-Staging.
+
+Beide Supervisoren merken sich jetzt ausschließlich diese zwei Gründe in
+`completion-guard` im Run-Verzeichnis. `classify` (bei jeder GUI-Statusabfrage)
+schließt im selben Boot nur dann nachträglich mit `success` ab, wenn alle
+bisherigen strengen Bedingungen erneut erfüllt sind:
+
+- Hook-Prozess beendet, Hook-Status `success`/`terminal`/Step 12;
+- Paket-, Hook-, Runner- und Dienst-Hashes, Run-Lock und C36E-Ereigniszahl
+  passend (`completion_control_identity`), letzter C36E 5 ohne Widerspruch;
+- gleicher Dienst-PID wie beim Lauf, Live-Step 12;
+- `run.active`, `gdb.pid`, `gdbserver.pid` entfernt, Watchdogs laufen
+  (außerhalb des Labs), Dienst ungetract, keine MQTT-Sperre
+  (`communication_cleanup_verified false`, wie im regulären Erfolgspfad).
+
+Es wird nichts signalisiert, detacht, neu gestartet oder erneut geflasht. Die
+Hook-Skripte sind unverändert. Andere Guard-Gründe, Teiltransfer, Konflikte und
+Boot-Wechsel werden davon nicht berührt; ein weiterhin hängender Hook bleibt
+`recovery-required`. Der Hook-Exitcode ist für `classify` nicht verfügbar; jeder
+Fehlerpfad des Hooks nach dem GDB-Ende überschreibt den Hook-Status über `fail`
+mit `error`, daher gilt der verbleibende `success`-Status zusammen mit den
+entfernten Laufzeitdateien als Nachweis.
+
+Geprüft: Shell-Fixture beider Supervisoren mit einem Positivfall und zwölf
+Negativfällen. **Offen:** dynamische Abnahme im QEMU-Lab (z. B. GDB künstlich
+> 60 s anhalten und danach fortsetzen) für V1.0 und V1.2.

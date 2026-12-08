@@ -1087,6 +1087,7 @@ observe_completion() {
             request_cooperative_detach || true
             log_event "cooperative detach not verified; preserving the debugger, service and OTA state for diagnostics"
             log_event "uptime=$MONO_NOW tracing stop pid=$SERVICE_PID tracer=$tracer_owner since=$TRACE_SINCE gdb_uptime=$LAST_GDB_UPTIME"
+            printf '%s\n' debugger_tracing_stalled > "$RUN_DIR/completion-guard"
             guarded_result recovery-required recovery-required 97 debugger_tracing_stalled "Debugger remained stopped after transfer. Manual recovery required; OTA data and lock retained."
         fi
     else
@@ -1094,6 +1095,7 @@ observe_completion() {
     fi
     if test "$((MONO_NOW - FINALIZE_SINCE))" -ge 900; then
         log_event "uptime=$MONO_NOW completion timeout C36E=$C36E_STATUS board_step=$BOARD_STEP trace=$trace"
+        printf '%s\n' board_completion_timeout > "$RUN_DIR/completion-guard"
         guarded_result recovery-required recovery-required 98 board_completion_timeout "Board completion or debugger cleanup could not be verified within 15 minutes. OTA data and lock retained."
     fi
 }
@@ -1342,6 +1344,66 @@ run_action() {
     done
 }
 
+late_hook_completion_verified() {
+    # Issue #71: the completion watchdogs stop the supervisor while its hook
+    # may still be alive, e.g. after a transient debugger stall. If that hook
+    # later finishes on its own, re-apply the UNCHANGED strict success
+    # boundary. This never signals, detaches, restarts or reflashes anything.
+    case "$(cat "$RUN_DIR/completion-guard" 2>/dev/null)" in
+        debugger_tracing_stalled|board_completion_timeout) ;;
+        *) return 1 ;;
+    esac
+    test "$TRANSFER_STARTED" = true || return 1
+    late_hook_pid=$(status_number hook_pid)
+    case "$late_hook_pid" in ''|0|*[!0-9]*) return 1 ;; esac
+    late_hook_cmd=$(tr '\000' ' ' < "/proc/$late_hook_pid/cmdline" 2>/dev/null || true)
+    case "$late_hook_cmd" in *"$HOOK"*) return 1 ;; esac
+    HOOK_SNAPSHOT=$(cat "$HOOK_STATUS" 2>/dev/null || true)
+    test "$(hook_string phase)" = success || return 1
+    test "$(hook_bool terminal)" = true || return 1
+    test "$(hook_number board_ota_step)" = 12 || return 1
+    late_service_pid=$(status_number service_pid)
+    completion_control_identity || return 1
+    test "$SERVICE_PID" = "$late_service_pid" || return 1
+    test "$BOARD_SUCCESS_REPORTED" = true || return 1
+    test "$C36E_CONFLICT" = false || return 1
+    test "$C36E_LAST_STATUS" = 5 || return 1
+    test "$(read_process_u8 "$SERVICE_PID" "$BOARD_OTA_STEP_ADDR")" = 12 || return 1
+    BOARD_STEP=12
+    test ! -e "$HOOK_RUNTIME/run.active" || return 1
+    test ! -e "$HOOK_RUNTIME/gdb.pid" || return 1
+    test ! -e "$HOOK_RUNTIME/gdbserver.pid" || return 1
+    if ! test -f /data/phnixIot4G.tls-lab; then
+        late_watchdogs=$(cat "$HOOK_RUNTIME/watchdogs.pids" 2>/dev/null || true)
+        test -n "$late_watchdogs" || return 1
+        for late_wd in $late_watchdogs; do
+            late_wd_state=$(awk '/^State:/ {print $2}' "/proc/$late_wd/status" 2>/dev/null)
+            case "$late_wd_state" in R|S|D|I) ;; *) return 1 ;; esac
+        done
+    fi
+    communication_cleanup_verified false
+}
+
+finalize_late_hook_success() {
+    BOARD_SUCCESS_CONFIRMED=true CLEANUP_CONFIRMED=true ABORT_ALLOWED=false
+    RESULT_TYPE=success PROGRESS=100 HOOK_PID=$late_hook_pid MQTT_ISOLATED=false
+    if test "${RECOVERY_ATTEMPTS:-0}" -gt 0; then RECOVERY=completed; else RECOVERY=not-required; fi
+    version_evidence || true
+    stop_http
+    must_write_status completed success true "" "Hook finished after the completion guard; mainboard success, final step 12 and debugger detach were verified afterwards."
+    cp "$STATUS" "$RESULT.tmp.$$" 2>/dev/null && mv "$RESULT.tmp.$$" "$RESULT" 2>/dev/null || persistence_failure
+    log_event "late terminal result=success after completion guard $(cat "$RUN_DIR/completion-guard" 2>/dev/null)"
+    # The guarded runner is gone; clear only this run's lock with a dead owner.
+    if test -d "$LOCK" && test "$(cat "$LOCK/run_id" 2>/dev/null)" = "$RUN_ID"; then
+        lock_pid=$(cat "$LOCK/pid" 2>/dev/null || true)
+        if ! runner_identity "$lock_pid" "$RUN_ID"; then
+            rm -f "$LOCK/run_id" "$LOCK/pid" "$LOCK/started_at"
+            rmdir "$LOCK" 2>/dev/null || true
+        fi
+    fi
+    exit 0
+}
+
 classify_action() {
     test -r "$STATUS" || exit 0
     test "$(status_bool terminal)" = true && exit 0
@@ -1369,6 +1431,9 @@ classify_action() {
             observe_board_events
             if test "$C36E_EVENT_COUNT" != "$previous_count" || test "$C36E_CONFLICT" != "$previous_conflict"; then
                 must_write_status running recovery-required false completion_evidence_updated "Late board evidence recorded; LTE cleanup remains unconfirmed and the lock is retained."
+            fi
+            if test -f "$RUN_DIR/completion-guard" && late_hook_completion_verified; then
+                finalize_late_hook_success
             fi
             exit 0
         fi
