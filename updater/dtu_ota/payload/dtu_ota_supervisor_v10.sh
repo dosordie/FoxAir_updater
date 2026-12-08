@@ -264,6 +264,18 @@ boot_fingerprint() {
     printf '%s\n' "$value"
 }
 
+log_completion_checks() {
+    # Issue #71: one bounded line with every input of the success boundary,
+    # recorded immediately before the decision. Read-only; changes nothing.
+    exit_proof=$(head -n 1 "$HOOK_STATUS.exit" 2>/dev/null | tr -cd '0-9 ')
+    markers=
+    for marker in run.active gdb.pid gdbserver.pid; do
+        test -e "$HOOK_RUNTIME/$marker" && markers="$markers,$marker"
+    done
+    if mqtt_guard_active; then mqtt_guard=1; else mqtt_guard=0; fi
+    log_event "completion-checks hook_pid=$HOOK_PID wait_rc=$HOOK_EXIT_RC exit_proof=[${exit_proof:-none}] service_pid=$SERVICE_PID finished_pid=$finished_pid identity=$SERVICE_IDENTITY current_identity=$(process_identity "$SERVICE_PID") state_tracer=[$service_state] detached=$detached markers=[${markers#,}] mqtt_guard=$mqtt_guard recovery_attempts=$RECOVERY_ATTEMPTS"
+}
+
 mqtt_guard_active() {
     iptables -S OUTPUT 2>/dev/null | grep -q -- '-o rmnet_data0 .*--dport 1883 .*DROP' || return 1
     iptables -S INPUT 2>/dev/null | grep -q -- '-i rmnet_data0 .*--sport 1883 .*DROP'
@@ -405,6 +417,11 @@ load_package() {
     test "$(wc -c < "$FIRMWARE" 2>/dev/null)" = "$FIRMWARE_SIZE" || return 56
     test "$(md5sum "$FIRMWARE" 2>/dev/null | awk '{print toupper($1)}')" = "$FIRMWARE_MD5" || return 57
     test "$(sha256sum "$FIRMWARE" 2>/dev/null | awk '{print toupper($1)}')" = "$FIRMWARE_SHA" || return 58
+    # LAB-ONLY mini test image (devtools/issue71_lab_mini_firmware.py): never
+    # on a real DTU. Fail closed before any service, hook or OTA action.
+    if grep -q FOXAIR-LAB-ONLY-TEST-IMAGE "$FIRMWARE" 2>/dev/null; then
+        test -f /data/phnixIot4G.tls-lab || return 77
+    fi
     test "$(sha256sum "$HOOK" 2>/dev/null | awk '{print toupper($1)}')" = "$HOOK_SHA" || return 59
     test "$(sha256sum "$COMMAND" 2>/dev/null | awk '{print toupper($1)}')" = "$COMMAND_SHA" || return 60
     test "$(sha256sum "$0" 2>/dev/null | awk '{print toupper($1)}')" = "$RUNNER_SHA" || return 61
@@ -563,6 +580,10 @@ start_resume_hook() {
     rm -f "$HOOK_STATUS" "$HOOK_STATUS.exit"
     "$SHELL_BIN" "$HOOK" resume --build-id "$EXPECTED_BUILD" --status "$HOOK_STATUS" --allow-publish 0023,0053,0083 >> "$HOOK_LOG" 2>&1 &
     HOOK_PID=$!
+    # Issue #71: an exit status belongs to exactly one hook process. The lost
+    # hook's status (recorded by the packaged hook-exit branch) must never be
+    # read as the resume hook's result at the success boundary.
+    HOOK_EXIT_RC=
     printf '%s\n' "$HOOK_PID" > "$RUN_DIR/hook.pid"
     sleep 2
     kill -0 "$HOOK_PID" 2>/dev/null
@@ -1326,6 +1347,7 @@ run_action() {
                         guarded_result recovery-required recovery-required 99 service_identity_changed "Board success confirmed; original service hash changed."
                     service_state=$(awk '/^State:/ {s=$2} /^TracerPid:/ {t=$2} END {print s,t}' "/proc/$SERVICE_PID/status" 2>/dev/null)
                     case "$service_state" in [RSDI]" 0") detached=true ;; *) detached=false ;; esac
+                    log_completion_checks
                     if test "$HOOK_EXIT_RC" != 0 || test "$detached" != true ||
                        test -e "$HOOK_RUNTIME/run.active" || test -e "$HOOK_RUNTIME/gdb.pid" ||
                        test -e "$HOOK_RUNTIME/gdbserver.pid" || mqtt_guard_active; then
