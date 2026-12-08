@@ -47,6 +47,8 @@ class FakeAdb:
             return "run-1"
         if "active.lock/run_id" in command and command.startswith("cat "):
             return self.active
+        if "foxair-dtu-reboot.lock" in command and "echo RESERVED" in command:
+            return "FREE"
         return ""
 
     def push(self, local, remote):
@@ -246,7 +248,7 @@ class DtuOtaPackageTests(unittest.TestCase):
         original = adb.shell
 
         def reserved(command, check=True):
-            if command.startswith("if test -e /tmp/foxair-dtu-reboot.lock;"):
+            if "foxair-dtu-reboot.lock" in command and "echo RESERVED" in command:
                 return "RESERVED"
             return original(command, check)
 
@@ -254,6 +256,25 @@ class DtuOtaPackageTests(unittest.TestCase):
         with self.assertRaisesRegex(RunnerClientError, "DTU reboot reservation blocks prepare"):
             DtuOtaClient(adb).prepare(manifest_path=Path("unused.json"))
         self.assertEqual(adb.files, {})
+
+    def test_prepare_reservation_probe_accepts_only_free_or_stale(self):
+        # A reservation orphaned by a lost ADB session (dead owner or older
+        # boot) must not block updates; anything unexpected still does.
+        for answer, blocked in (("FREE", False), ("STALE", False), ("RESERVED", True),
+                                ("", True), ("FREE\nRESERVED", True)):
+            with self.subTest(answer=answer):
+                adb = FakeAdb()
+                original = adb.shell
+
+                def probe(command, check=True, answer=answer):
+                    if "foxair-dtu-reboot.lock" in command and "echo RESERVED" in command:
+                        return answer
+                    return original(command, check)
+
+                adb.shell = probe
+                with self.assertRaises(Exception) as caught:
+                    DtuOtaClient(adb).prepare(manifest_path=Path("missing-manifest.json"))
+                self.assertEqual("DTU reboot reservation blocks prepare" in str(caught.exception), blocked)
 
     def test_preflight_transport_preserves_remote_stdout_error(self):
         from updater.common.adb_transport import AdbClient

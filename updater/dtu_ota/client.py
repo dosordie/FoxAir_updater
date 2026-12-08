@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from updater.common.dtu_reboot import RESERVATION_PROBE
 from updater.common.adb_transport import AdbClient, TransportError
 from updater.common.firmware_manifest import FirmwareManifest
 
@@ -100,10 +101,8 @@ class DtuOtaClient:
             raise RunnerClientError(f"active DTU OTA run blocks prepare: {active}")
         # Read-only early check. The supervisor independently checks again
         # at preflight and start to cover races.
-        reservation = self.adb.shell(
-            "if test -e /tmp/foxair-dtu-reboot.lock; then echo RESERVED; else echo FREE; fi"
-        )
-        if reservation == "RESERVED":
+        reservation = self.adb.shell(RESERVATION_PROBE)
+        if reservation.strip() not in {"FREE", "STALE"}:
             raise RunnerClientError("DTU reboot reservation blocks prepare")
         # Identify before creating a run directory or uploading any payload.
         # The old proven V1.2 package and runtime hook remain unchanged.

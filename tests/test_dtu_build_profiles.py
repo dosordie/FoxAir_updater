@@ -5,6 +5,8 @@ import hashlib
 import json
 import tempfile
 import unittest
+
+from updater.common.dtu_reboot import RESERVATION_PROBE
 from dataclasses import asdict
 from pathlib import Path
 
@@ -26,7 +28,7 @@ class FakeBuildAdb:
         self.commands.append(command)
         if "active.lock/run_id" in command:
             return ""
-        if command == "if test -e /tmp/foxair-dtu-reboot.lock; then echo RESERVED; else echo FREE; fi":
+        if command == RESERVATION_PROBE:
             return "FREE"
         if "sha256sum '/data/phnixIot4G'" in command:
             return self.service_hash
@@ -105,6 +107,8 @@ class DtuBuildProfileTests(unittest.TestCase):
                     })
                 if "active.lock/run_id" in command:
                     return ""
+                if command == RESERVATION_PROBE:
+                    return "FREE"
                 if "sha256sum '/data/phnixIot4G'" in command:
                     return self.service_hash
                 self.commands.append(command)

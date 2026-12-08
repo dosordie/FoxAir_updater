@@ -8,16 +8,60 @@ from updater.dtu_ota.build_profiles import lookup_build
 
 
 BOOT_ID = "cat /proc/sys/kernel/random/boot_id"
+RESERVATION_LOCK = "/tmp/foxair-dtu-reboot.lock"
+# The reservation records "pid:start-ticks boot-id" of its owner shell. It is
+# ACTIVE while that owner is alive in this boot, or while its owner record is
+# missing/malformed (fail closed: being created or legacy). It is STALE after
+# a reboot or when the owner died without its EXIT trap (e.g. ADB dropped).
+RESERVATION_PROBE = """
+lock=/tmp/foxair-dtu-reboot.lock
+test -e "$lock" || { echo FREE; exit 0; }
+if read -r owner owner_boot extra < "$lock/owner" 2>/dev/null &&
+   test -n "$owner" && test -n "$owner_boot" && test -z "$extra"; then
+    boot=$(tr -d '\\r\\n ' < /proc/sys/kernel/random/boot_id 2>/dev/null)
+    pid=${owner%%:*}
+    if test "$owner_boot" != "$boot" ||
+       test "$pid:$(awk '{print $22}' "/proc/$pid/stat" 2>/dev/null)" != "$owner"; then
+        echo STALE; exit 0
+    fi
+fi
+echo RESERVED
+"""
+
 REBOOT_IDLE = """
 lock=/tmp/foxair-dtu-reboot.lock
-mkdir "$lock" || exit 71
-trap 'rmdir "$lock"' EXIT
+boot=$(tr -d '\\r\\n ' < /proc/sys/kernel/random/boot_id 2>/dev/null)
+test -n "$boot" || exit 73
+if ! mkdir "$lock" 2>/dev/null; then
+    # Reap only a provably stale reservation (other boot or vanished owner),
+    # serialized by a reap lock that is itself never reaped automatically.
+    mkdir "$lock.reap" 2>/dev/null || exit 71
+    if read -r owner owner_boot extra < "$lock/owner" 2>/dev/null &&
+       test -n "$owner" && test -n "$owner_boot" && test -z "$extra"; then
+        pid=${owner%%:*}
+        if test "$owner_boot" != "$boot" ||
+           test "$pid:$(awk '{print $22}' "/proc/$pid/stat" 2>/dev/null)" != "$owner"; then
+            rm -f "$lock/owner"
+            rmdir "$lock" 2>/dev/null
+        fi
+    fi
+    rmdir "$lock.reap"
+    mkdir "$lock" 2>/dev/null || exit 71
+fi
+trap 'rm -f "$lock/owner"; rmdir "$lock"' EXIT
+# A dropped ADB session (SIGHUP) before the reboot must release the
+# reservation through the EXIT trap instead of orphaning it.
+trap 'exit 129' HUP INT TERM
+printf '%s:%s %s\n' "$$" "$(awk '{print $22}' "/proc/$$/stat")" "$boot" > "$lock/owner" || exit 71
 test ! -e /data/foxair_ota_runner/active.lock || exit 72
 test -r /proc/sys/kernel/random/boot_id || exit 73
 for flag in run.active injection-started transfer-started original-service-owns; do
     test ! -e "/tmp/phnix_ota_hook/$flag" || exit 72
 done
 command -v reboot >/dev/null || exit 74
+# From here on the reservation must outlive the ADB session until the reboot
+# takes effect; after a reboot the boot-id makes it stale.
+trap '' HUP
 echo FOXAIR_REBOOT_REQUESTED
 reboot || exit 75
 # Keep the reservation until the reboot takes effect.

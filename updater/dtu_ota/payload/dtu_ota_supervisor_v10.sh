@@ -227,6 +227,20 @@ release_lock() {
     fi
 }
 
+reboot_reservation_active() {
+    # Same rule as updater/common/dtu_reboot.py RESERVATION_PROBE: blocks while
+    # the reserving shell lives in this boot, or while its owner record is
+    # missing/malformed (fail closed). Stale reservations do not block a start
+    # and are never deleted here.
+    rr_lock=/tmp/foxair-dtu-reboot.lock
+    test -e "$rr_lock" || return 1
+    rr_owner= rr_boot= rr_extra=
+    read -r rr_owner rr_boot rr_extra 2>/dev/null < "$rr_lock/owner" || return 0
+    test -n "$rr_owner" && test -n "$rr_boot" && test -z "$rr_extra" || return 0
+    test "$rr_boot" = "$(boot_fingerprint)" || return 1
+    test "$(process_identity "${rr_owner%%:*}")" = "$rr_owner"
+}
+
 acquire_lock() {
     if ! mkdir "$LOCK" 2>/dev/null; then
         owner=$(cat "$LOCK/run_id" 2>/dev/null || true)
@@ -234,7 +248,7 @@ acquire_lock() {
         runner_identity "$owner_pid" "$owner" && return 20
         return 21
     fi
-    if test -e /tmp/foxair-dtu-reboot.lock; then
+    if reboot_reservation_active; then
         rmdir "$LOCK" 2>/dev/null || true
         return 24
     fi
@@ -416,7 +430,7 @@ load_package() {
 }
 
 preflight_action() {
-    if test -e /tmp/foxair-dtu-reboot.lock; then
+    if reboot_reservation_active; then
         echo "ERROR: DTU reboot reservation blocks prepare" >&2
         exit 24
     fi
