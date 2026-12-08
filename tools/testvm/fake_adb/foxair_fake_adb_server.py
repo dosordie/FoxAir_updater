@@ -243,6 +243,16 @@ class FakeAdbServer:
         if request in {"host:features", "host:host-features"}:
             await send_query_response(writer, DEVICE_FEATURES)
             return True, False
+        if request.startswith("host-serial:"):
+            serial, separator, service = request[len("host-serial:"):].rpartition(":")
+            if separator and service in {"features", "get-state", "get-serialno"}:
+                if serial != self.serial or not self.transport_available():
+                    await send_fail(writer, "selected device unavailable")
+                else:
+                    value = {"features": DEVICE_FEATURES, "get-state": self.device_state(),
+                             "get-serialno": self.serial}[service]
+                    await send_query_response(writer, value)
+                return True, False
         if request in {"host:reconnect", "host:reconnect-offline"}:
             await send_query_response(writer, f"reconnecting {self.serial}\n")
             return True, False
