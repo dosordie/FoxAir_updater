@@ -61,9 +61,55 @@ exakte C37B-Quittierung, Resume-Fristen und zwei ausführende PTY-Läufe mit
 V1.0-Nullpadding bzw. V1.2-FF-Padding. Wiederholte letzte Blöcke werden während
 Staging und Promotion vor Ablauf der Phasenfrist quittiert; falsches C37B5
 startet keine Promotion, normale Statusabfragen funktionieren nach Abschluss.
-Die Vollübertragung V1.0/V3.5 mit Original-ELF, Runner `81dc88a` und neuem
-UART-Timing läuft zur weiteren Abnahme. Ein endgültiger Step-6-Fix ist damit
-noch nicht bewiesen. Keine produktiven Recovery-Gates verändert.
+Die Vollübertragung V1.0/V3.5 mit Original-ELF und unverändertem Runner
+`81dc88a` endete erfolgreich (`issue71-v10-uart-v35-02`): 292986/292986,
+C36E 1/12, 2/12, 3/12, 5/12, reguläre Finish-Breakpoints, bestätigter Detach
+und Cleanup. Die achtsekündige TCP-ADB-Unterbrechung bei 20 % unterbrach die
+autonome Übertragung nicht. Beide Modem-Neustartwege wurden während C5A8
+verweigert. V1.0-Gleichversion mit Runner `863a1d8` ebenfalls erfolgreich:
+`issue71-v10-same-v35-01`, C36E0, kein C357/C5A8, Zustand wiederhergestellt.
+
+Unabhängig rekonstruiert: 1744 unterschiedliche C5A8-Blöcke, 1774 Sendungen,
+30 bytegleiche Wiederholungen, 0 ungültige CRCs, 292986 Bytes, SHA256
+`BAD01A26AD8C8073D6A643B7171C9AFB55DA48B9B08D8C2FFCAD965C4B064FD9`.
+Der finale C371 wurde nur einmal benötigt, bis C36E3 lagen 3,041 s.
+Kein `modbus校验失败`, keine kombinierten len=32-Meldungen. Evidenz einschließlich
+`uart-summary.json`: `/home/lte/issue71-timing-before/v10-success`.
+Damit ist der frühere Fehler im Vergleichslauf verschwunden. Antwortvorlauf
+und Trennung wurden gemeinsam geändert; welcher davon den ersten finalen ACK
+rettet, ist nicht einzeln isoliert. Keine produktiven Recovery-Gates verändert.
+
+Ein kombinierter V1.2/V3.5-Lauf mit Dienstcrash bei 50 % und 40/40-s-Resume
+läuft zur weiteren Abnahme. Der zweite GDB-Attach nach normalem Detach bleibt
+eine QEMU-Einschränkung (`vMustReplyEmpty: timeout`). Ein experimenteller
+Stub-Wakeup behob sie nicht und wurde verworfen. Der Wrapper enthält nur
+den separat geprüften QEMU-Interrupt-Bridge-Pfad, ergänzt um die Erkennung des
+numerisch aufgelösten `FOXAIR_C544_PROBE`-Scripts. Kein neuer Wakeup-Signalpfad.
+
+27 gezielte Simulatorprüfungen einschließlich beschädigter C37B-CRC bestanden.
+Die gesamte ältere Simulatorbranch-Suite: 291 Tests, vier Fehler. Alle vier
+wurden unverändert auf Baseline `5a54555` reproduziert (drei GUI-/Buildtests,
+eine Watchdogfixture greift ohne Testisolierung auf `/var/lib` zu). Keine
+Änderungen an GUI/Produktionscode, um diese unabhängigen Altfehler zu kaschieren.
+Die getrennte aktuelle Runner-Suite besteht mit 350 Tests.
+
+## Installation der UART-Komponente
+
+Nur bei freiem Lab nach Sicherung des vorherigen Laufs installieren. Im
+Checkout dieses Simulatorbranches müssen beide UART-Dateien zusammen kopiert
+werden; `install.sh` lädt die neue Abhängigkeit ebenfalls:
+
+```sh
+sudo install -m755 tools/testvm/work_lab/rs485_fault_emulator.py /opt/phnix-lab/tools/rs485_fault_emulator.py
+sudo install -m644 tools/testvm/work_lab/serial_scheduler.py /opt/phnix-lab/tools/serial_scheduler.py
+sudo foxair-fake-adbctl reset success
+```
+
+Die bekannten Szenario-/Versionsschalter und die Text-GUI bleiben erhalten.
+Phasenfristen sind weiterhin 3 + 3 + 12 Sekunden im schnellen Profil bzw.
+gemessene 2 + 3 + 311 Sekunden im Real-Timing-Profil; UART-Verarbeitung läuft
+währenddessen weiter. Dies simuliert Zeit und Protokoll des Mainboards,
+keine echte Flashprogrammierung.
 
 Der vorherige Benutzerlauf `20261208-143021-7500`, inklusive Payload,
 temporärer Display-Datei und regulärer Diagnose-/UART-Dateien, wurde vor dem
