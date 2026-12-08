@@ -22,7 +22,7 @@ import foxair_updater_operator_display as operator
 import foxair_updater_traffic as traffic
 from updater.common.adb_transport import AdbClient
 from updater.common.dtu_reboot import reboot_idle_dtu
-from updater.common.ota_completion_display import active_reboot_allowed
+from updater.common.ota_completion_display import active_reboot_allowed, completion_actions_allowed
 from updater.dtu_ota.client import DtuOtaClient
 from updater.common.phnix_modem_info import PhnixModemInfo
 from updater.common.phnix_service_restart import restart_phnix_iot_service
@@ -44,6 +44,7 @@ class MainWindow(traffic.MainWindow):
         self._modem_reboot_signals = RestartSignals()
         self._modem_reboot_signals.done.connect(self._modem_reboot_finished)
         self._completion_action_status = {}
+        self._pending_completion_click = None
         self._completion_signals = RestartSignals()
         self._completion_signals.done.connect(self._completion_finished)
         super().__init__()
@@ -249,8 +250,19 @@ class MainWindow(traffic.MainWindow):
         layout.insertLayout(insert_at + 1, recovery_row)
         return widget
 
+    def _defer_completion_click(self, callback):
+        # A passive two-second read is not a competing maintenance operation.
+        # Execute at most one queued click after that read has finished.
+        if self.busy and getattr(self, "_passive_runner_poll", False):
+            if self._pending_completion_click is None:
+                self._pending_completion_click = callback
+            return True
+        return False
+
     def _confirm_board_version(self):
-        if self.busy or not self._completion_action_status.get("board_success_reported"):
+        if not completion_actions_allowed(self._completion_action_status):
+            return
+        if self._defer_completion_click(self._confirm_board_version) or self.busy:
             return
         version, accepted = QInputDialog.getText(
             self, "Laufende Mainboard-Version", "Aktuell am Mainboard-Display abgelesene Version als vier Ziffern (V3.4 = 0034):"
@@ -259,7 +271,12 @@ class MainWindow(traffic.MainWindow):
             self._completion_action("confirm-display", version.strip())
 
     def _completion_action(self, action, version=None):
-        if self.busy:
+        status = self._completion_action_status
+        if not completion_actions_allowed(status):
+            return
+        if action == "recover-communication" and status.get("completion_recovery_scope") != "qemu-experimental":
+            return
+        if self._defer_completion_click(lambda: self._completion_action(action, version)) or self.busy:
             return
         run_id = self._completion_action_status.get("run_id")
         adb_path = self._require_adb()
@@ -283,7 +300,13 @@ class MainWindow(traffic.MainWindow):
         if success:
             self._render_runner_status(json.loads(message))
         else:
-            QMessageBox.warning(self, "Update-Abschluss bleibt gesichert", message)
+            self._log("[Update-Abschluss] " + message)
+            QMessageBox.warning(
+                self, "Update-Abschluss bleibt gesichert",
+                "Die angeforderte Aktion konnte nicht sicher bestätigt werden. "
+                "Der Updatezustand muss weiter geprüft werden. "
+                "Bitte keinen Neustart erzwingen. Technische Details stehen im Protokoll.",
+            )
         self._buttons()
 
     def _reboot_run_active(self):
@@ -329,7 +352,7 @@ class MainWindow(traffic.MainWindow):
         show(self, "LTE-Modem neu starten", message)
 
     def _restart_phnix_iot(self):
-        if self.busy:
+        if self.busy or self._reboot_run_active():
             return
         if (
             QMessageBox.question(
@@ -582,7 +605,7 @@ class MainWindow(traffic.MainWindow):
                 and self._statistics_value() is not None
             )
         if hasattr(self, "phnix_restart_btn"):
-            self.phnix_restart_btn.setEnabled(not self.busy and self._adb_ready())
+            self.phnix_restart_btn.setEnabled(not self.busy and self._adb_ready() and not self._reboot_run_active())
         if hasattr(self, "modem_reboot_btn"):
             self.modem_reboot_btn.setEnabled(
                 not self.busy and self._adb_ready() and (
@@ -592,10 +615,10 @@ class MainWindow(traffic.MainWindow):
             )
         if hasattr(self, "board_version_confirm_btn"):
             status = self._completion_action_status
-            allowed = (not self.busy and self._adb_ready()
-                       and status.get("board_success_reported") is True
-                       and status.get("recovery") == "required"
-                       and status.get("c36e_conflict") is False)
+            # Keep eligible recovery controls stable during passive status reads.
+            # Clicks during the read are deferred and rechecked before execution.
+            allowed = ((not self.busy or getattr(self, "_passive_runner_poll", False))
+                       and self._adb_ready() and completion_actions_allowed(status))
             self.board_version_confirm_btn.setEnabled(allowed)
             self.communication_recover_btn.setEnabled(allowed and status.get("completion_recovery_scope") == "qemu-experimental")
 

@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 
-from updater.common.ota_completion_display import active_reboot_allowed, completion_display
+from updater.common.ota_completion_display import active_reboot_allowed, completion_display, completion_actions_allowed
 
 PAYLOAD = Path(__file__).resolve().parents[1] / "updater/dtu_ota/payload"
 SUPERVISORS = [PAYLOAD / n for n in ("dtu_ota_supervisor.sh", "dtu_ota_supervisor_v10.sh")]
@@ -315,3 +315,16 @@ class RebootPresentationTests(unittest.TestCase):
         display = completion_display({**self.status(), "c36e_conflict": True, "cleanup_confirmed": True})
         self.assertIn("widerspricht", display["headline"])
         self.assertIn("gesperrt", display["note"])
+
+
+    def test_completion_controls_reject_observed_step6_timeout(self):
+        status = self.status()
+        self.assertTrue(completion_actions_allowed(status))
+        for key, value in [("board_ota_step", 6), ("c36e_conflict", True),
+                           ("c36e_last_status", 6), ("offset", 140000),
+                           ("observed_boot_id", "boot-b"), ("terminal", True),
+                           ("phase", "c5a8"), ("c5a8_sent", False)]:
+            with self.subTest(key=key):
+                self.assertFalse(completion_actions_allowed({**status, key: value}))
+        # Manual evidence must remain possible without a fresh C544.
+        self.assertTrue(completion_actions_allowed({**status, "target_version_confirmed": False}))

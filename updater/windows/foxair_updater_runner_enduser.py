@@ -1143,6 +1143,10 @@ class MainWindow(user_gui.MainWindow):
         if passive_poll:
             self._passive_runner_poll = False
             self._buttons()
+            pending = getattr(self, "_pending_completion_click", None)
+            self._pending_completion_click = None
+            if pending is not None:
+                QTimer.singleShot(0, pending)
         if op == "runner-prepare" and code != 0 and not self._runner_run_id:
             self._finish_automatic_logs()
 

@@ -68,3 +68,23 @@ def active_reboot_allowed(status):
         and started is not None and started > 0 and now is not None
         and now - started >= 2700 and last is not None and now - last >= 60
     )
+
+
+def completion_actions_allowed(status):
+    """Conservative GUI gate; DTU still verifies current process and evidence."""
+    length, offset = status.get("length"), status.get("offset")
+    return bool(
+        status.get("run_id") and status.get("terminal") is False
+        and status.get("recovery") == "required"
+        and status.get("phase") == "recovery-required"
+        and status.get("board_success_reported") is True
+        and status.get("c36e_last_status") == 5
+        and status.get("c36e_conflict") is False
+        and status.get("board_ota_step") == 12
+        and status.get("c5a8_sent") is True
+        and type(length) is int and type(offset) is int
+        and length > 0 and offset > 0
+        and length - offset < 168 and offset < length + 168
+        and status.get("boot_id")
+        and status.get("boot_id") == status.get("observed_boot_id")
+    )

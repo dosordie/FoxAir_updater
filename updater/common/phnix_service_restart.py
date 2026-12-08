@@ -6,6 +6,7 @@ import time
 
 
 RESTART_MARKERS = (
+    "/data/foxair_ota_runner/active.lock",
     "/tmp/phnix_ota_hook/run.active",
     "/tmp/phnix_ota_hook/transfer-started",
     "/tmp/phnix_ota_hook/original-service-owns",
