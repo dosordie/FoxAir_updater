@@ -917,7 +917,7 @@ confirm_display_action() {
     test "$wire" = "$(json_string wire_version)" || exit 110
     test "$(status_string boot_id)" = "$(boot_fingerprint)" || exit 110
     printf '%s %s\n' "$wire" "$(boot_fingerprint)" > "$RUN_DIR/display-version.confirm.tmp.$$" || exit 110
-    mv "$RUN_DIR/display-version.confirm.tmp.$" "$RUN_DIR/display-version.confirm" || exit 110
+    mv "$RUN_DIR/display-version.confirm.tmp.$$" "$RUN_DIR/display-version.confirm" || exit 110
     if runner_identity "$(cat "$PID_FILE")" "$RUN_ID"; then exit 0; fi
     version_evidence
     if test "$BOARD_STEP" = 6; then

@@ -21,6 +21,29 @@ def function(source, name):
 
 @unittest.skipUnless(shutil.which("sh") and os.name != "nt", "POSIX shell required")
 class EvidenceShellTests(unittest.TestCase):
+    def test_display_confirmation_atomically_publishes_the_file_it_wrote(self):
+        setup = """
+RUN_ID=test PID_FILE="$RUN_DIR/runner.pid"
+completion_control_identity() { return 0; }
+load_status_state() { :; }
+display_confirmation_ready() { return 0; }
+runner_identity() { return 1; }
+boot_fingerprint() { echo boot-a; }
+status_string() { echo boot-a; }
+json_string() { case "$1" in wire_version) echo 0034;; software_code) echo 82400644;; target_ssid) echo 0063;; esac; }
+must_write_status() { :; }
+BOARD_STEP=12
+"""
+        body = """
+confirm_display_action confirm-display test 0034
+test "$(cat "$RUN_DIR/display-version.confirm")" = '0034 boot-a'
+test "$TARGET_VERSION_CONFIRMED:$TARGET_VERSION_SOURCE" = true:display
+for temporary in "$RUN_DIR"/display-version.confirm.tmp.*; do
+    test ! -e "$temporary"
+done
+"""
+        self.run_both(setup, body, ["version_evidence", "confirm_display_action"], {"runner.pid": b"0"})
+
     def run_both(self, setup, body, names, fixtures=None):
         outputs = []
         for path in SUPERVISORS:

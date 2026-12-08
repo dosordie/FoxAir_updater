@@ -7,6 +7,7 @@ on:
       - feature/dtu-v1-build-profiles
       - work/issue-68-dtu-diagnostics
       - work/issue-71-ci-review-fixes
+      - work/issue-71-ota-watchdog
 
 permissions:
   contents: read
@@ -29,10 +30,10 @@ jobs:
           python-version: "3.11"
 
       - name: Stamp development build version (without touching main or tagging)
-        if: github.ref_name == 'work/issue-68-dtu-diagnostics' || github.ref_name == 'work/issue-71-ci-review-fixes'
+        if: github.ref_name == 'work/issue-68-dtu-diagnostics' || startsWith(github.ref_name, 'work/issue-71-')
         shell: pwsh
         run: |
-          $version = if ($env:GITHUB_REF_NAME -eq 'work/issue-71-ci-review-fixes') { '0.5.4-dev.9' } else { '0.5.3-dev.1' }
+          $version = if ($env:GITHUB_REF_NAME -eq 'work/issue-71-ota-watchdog') { '0.5.4-dev.10' } elseif ($env:GITHUB_REF_NAME -eq 'work/issue-71-ci-review-fixes') { '0.5.4-dev.9' } else { '0.5.3-dev.1' }
           $files = @(
             @{ path='updater/windows/foxair_updater_app.py'; pattern='(?m)^APP_VERSION\s*=\s*"[^"]+"'; replace="APP_VERSION = `"$version`"" },
             @{ path='updater/windows/foxair_updater_gui.py'; pattern='(?m)^APP_VERSION\s*=\s*"[^"]+"'; replace="APP_VERSION = `"$version`"" },

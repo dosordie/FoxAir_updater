@@ -18,7 +18,11 @@ isoliertem TCP-ADB (Seriennummer `foxair-vm`). Ein vollständiger V1.2-Lauf
 Cleanup. Die zuvor gestartete Gleichversion wurde erwartungsgemäß ohne
 Firmwareblöcke abgelehnt. Die automatische Versionsbestätigung blieb beim ersten
 V1.2-Lauf korrekt aus: der optionale Lab-Probe-Helfer startete wegen einer
-mehrdeutigen Prozessauswahl nicht. V1.0 wird gerade vollständig getestet.
+mehrdeutigen Prozessauswahl nicht. Auch V1.0-Run `issue71-v10-success-01` ist inzwischen erfolgreich abgeschlossen:
+287598/287598 Byte, C36E 1/2/3/5, Step 12, Detach und Cleanup bestätigt; laufende
+Zielversion blieb separat unbestätigt. Das Protokoll liegt auf der VM unter
+`/home/lte/issue71-22ea0fc/results/issue71-v10-success-01`. Die während des
+Teiltransfers versuchten Idle- und aktiven Neustartpfade wurden beide verweigert.
 
 Die Lab-Korrekturen wählen nur das echte QEMU-Executable (nicht `timeout` oder
 `chroot`), unterstützen gepinnte `adb -s`-Abfragen und melden die neue Boardversion
@@ -259,3 +263,27 @@ betroffenen read() und das V1.0-ACK-Handling müssen noch bestätigt werden.
 Beim nächsten Lab-Test vollständigen `ttyHSL2-transcript.txt`, UART-read-Trace,
 letzten C371 und den Step-/Offset-Übergang erfassen. Nicht durch erzwungenen
 Stepwechsel, künstliche RAM-Werte oder gelockerte Recovery-Gates kaschieren.
+
+## Zusammenführung und erneute lokale Prüfung (08.12.2026)
+
+`work/issue-71-ci-review-fixes` bis `ff37f20` (dev.9) wurde als direkter
+Nachfolger vollständig übernommen. Damit bleiben portable CI, Konfliktprüfung
+frischer C544-Evidenz, GUI-Wiederanbindung, neue Statusübernahme, die getrennte
+Step-6-Displayevidenz, Offline-Symbolauflösung und der vor der Paketübertragung
+geprüfte Neustartvorbehalt erhalten. `main` und Release-Tags bleiben unverändert.
+Der Arbeitsbranch kann separat ein Windows-Artefakt `0.5.4-dev.10` bauen.
+
+Ein zusätzlicher ausführender Shell-Regressionstest fand in beiden Supervisoren
+einen Dateinamenfehler in `confirm_display_action`: Die temporäre Datei wurde mit
+`tmp.$$` geschrieben, aber mit `tmp.$` gesucht. Die Umbenennung verwendet jetzt
+in beiden Varianten denselben PID-bezogenen Namen. Die Prüfung umfasst die
+wirklich publizierte Datei und ihren Versions-/Bootinhalt; kein Sicherheitsgate
+wurde dafür entfernt. Die getrennten Step-12-Recovery-Gates bleiben unverändert.
+
+Der Benutzer nutzt die VM aktuell für einen eigenen Test. Seit dieser Meldung
+finden keine weiteren VM-Zugriffe, Installationen oder Neustarts statt. Die
+Zusammenführung und Regressionen werden unabhängig davon lokal geprüft. Vor der
+nächsten Lab-Änderung ist die tatsächlich installierte Simulatorfassung erneut
+mit `VM_OTA_Simulator` einschließlich Reset-Fix `5a54555` abzugleichen. Die ältere
+Werkzeugkopie im Runnerbranch darf keine zwischenzeitlichen Simulatoränderungen
+überschreiben.

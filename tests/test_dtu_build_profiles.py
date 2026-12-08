@@ -26,6 +26,8 @@ class FakeBuildAdb:
         self.commands.append(command)
         if "active.lock/run_id" in command:
             return ""
+        if command == "if test -e /tmp/foxair-dtu-reboot.lock; then echo RESERVED; else echo FREE; fi":
+            return "FREE"
         if "sha256sum '/data/phnixIot4G'" in command:
             return self.service_hash
         raise AssertionError("unexpected command before preflight: " + command)
@@ -142,7 +144,8 @@ class DtuBuildProfileTests(unittest.TestCase):
             with self.assertRaisesRegex(RunnerClientError, "Unbekannter"):
                 client.prepare(manifest_path=path, firmware_path=firmware)
             self.assertFalse(adb.pushed)
-            self.assertEqual(len(adb.commands), 2)
+            self.assertEqual(len(adb.commands), 3)
+            self.assertFalse(any("mkdir" in command or "chmod" in command for command in adb.commands))
 
     def test_package_is_restricted_to_known_build_profiles(self):
         with tempfile.TemporaryDirectory() as temp:
