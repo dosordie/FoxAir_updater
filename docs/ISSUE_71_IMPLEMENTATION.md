@@ -314,7 +314,7 @@ Paket, altem Boot, Zeit vor Laufstart/in der Zukunft, unvollständigem Kontext,
 falschem Ziel und widersprüchlichen Quellen. Dynamische Abnahme dieses neuen
 Inline-Kontexts noch offen; Entwicklungsartefakt dafür: `0.5.4-dev.11`.
 
-## Nachträglicher Abschluss nach Abschluss-Watchdog (Branch `claude/fervent-mayer-8d1vz9`)
+## Nachträglicher Abschluss nach Abschluss-Watchdog (Branch `claude/fervent-mayer-8d1vz9`, `0.5.4-dev.12`)
 
 Die beiden Abschluss-Watchdogs (`debugger_tracing_stalled` nach 60 s Tracing-Stop,
 `board_completion_timeout` nach 900 s) beenden den Supervisor, während der Hook
@@ -322,27 +322,168 @@ noch leben kann. Bisher beobachtete danach niemand mehr den Hook: Lief ein nur
 vorübergehend hängender GDB später regulär zu Ende, blieb der Lauf dauerhaft
 `recovery-required` mit gehaltener Sperre und HTTP-Staging.
 
-Beide Supervisoren merken sich jetzt ausschließlich diese zwei Gründe in
-`completion-guard` im Run-Verzeichnis. `classify` (bei jeder GUI-Statusabfrage)
-schließt im selben Boot nur dann nachträglich mit `success` ab, wenn alle
-bisherigen strengen Bedingungen erneut erfüllt sind:
+Beide Supervisoren (V1.0 und V1.2 bewusst getrennt, inhaltlich gleich gepatcht)
+merken sich ausschließlich diese zwei Gründe in `completion-guard`. `classify`
+(bei jeder GUI-Statusabfrage) schließt nur dann nachträglich mit `success` ab,
+wenn **alle** folgenden Bedingungen gleichzeitig erfüllt sind
+(`late_hook_completion_verified`):
 
-- Hook-Prozess beendet, Hook-Status `success`/`terminal`/Step 12;
+- Boot-ID im Status vorhanden und identisch mit der aktuellen Boot-ID;
+  fehlende oder geänderte Boot-ID → kein Abschluss (Boot-Wechsel bleibt
+  `reboot-detected`);
+- Transfer gestartet, Guard-Grund einer der beiden obigen;
+- **Hook-Exitnachweis** `hook-status.json.exit` = `0 <hook_pid>`: der Hook
+  schreibt ihn per EXIT-Trap erst *nach* erfolgreichem `cleanup` (scheitert
+  `cleanup`, bricht `set -e` den Trap ab → kein Nachweis). PID muss der
+  persistierten `hook_pid` entsprechen, kein Zusatztext;
+- Hook-PID lebt nicht mehr mit Hook-Kommandozeile (hängender Hook → kein
+  Abschluss); Hook-Status `success`/`terminal`/Step 12;
+- `HOOK_PID`, `service_pid` und neu `service_identity` (`pid:start-ticks`
+  aus `/proc/PID/stat`) werden aus `status.json` geladen; `SERVICE_PID` wird
+  vor dem Evidenz-Update **nicht** mehr durch den Live-Dienst überschrieben.
+  Live-Dienst muss eindeutig, PID-gleich und identitätsgleich sein
+  (PID-Wiederverwendung/Neustart → kein Abschluss); Live-Step wird nur bei
+  passender Identität gelesen;
 - Paket-, Hook-, Runner- und Dienst-Hashes, Run-Lock und C36E-Ereigniszahl
-  passend (`completion_control_identity`), letzter C36E 5 ohne Widerspruch;
-- gleicher Dienst-PID wie beim Lauf, Live-Step 12;
+  passend (`completion_control_identity`), letzter C36E 5 ohne Widerspruch
+  (auch ein *später* widersprüchlicher C36E verhindert den Abschluss),
+  Live-Step 12;
 - `run.active`, `gdb.pid`, `gdbserver.pid` entfernt, Watchdogs laufen
-  (außerhalb des Labs), Dienst ungetract, keine MQTT-Sperre
-  (`communication_cleanup_verified false`, wie im regulären Erfolgspfad).
+  (außerhalb des Labs), Dienst ungetract, `communication_cleanup_verified false`.
 
-Es wird nichts signalisiert, detacht, neu gestartet oder erneut geflasht. Die
-Hook-Skripte sind unverändert. Andere Guard-Gründe, Teiltransfer, Konflikte und
-Boot-Wechsel werden davon nicht berührt; ein weiterhin hängender Hook bleibt
-`recovery-required`. Der Hook-Exitcode ist für `classify` nicht verfügbar; jeder
-Fehlerpfad des Hooks nach dem GDB-Ende überschreibt den Hook-Status über `fail`
-mit `error`, daher gilt der verbleibende `success`-Status zusammen mit den
-entfernten Laufzeitdateien als Nachweis.
+**Serialisierung:** Ein run-lokaler Kontroll-Lock (`control.lock`, atomares
+`mkdir`, Eigentümer `pid:start-ticks boot`) umschließt den Abschluss in
+`classify` sowie `confirm-display`, `recover-communication`, `reboot-check`
+und `reboot-complete`. Parallele Statusabfragen warten nicht, sondern lesen
+nur; Recovery-Aktionen liefern bei belegtem Lock Exitcode 110. Verwaiste
+Locks werden nur bei nachweislich totem Eigentümer bzw. anderem Boot unter
+einem Reap-Lock entfernt. Schlägt das Schreiben des Terminalstatus fehl
+(`mv`), wird weder Ergebnis noch Sperrfreigabe erzeugt (Exitcode 111).
 
-Geprüft: Shell-Fixture beider Supervisoren mit einem Positivfall und zwölf
-Negativfällen. **Offen:** dynamische Abnahme im QEMU-Lab (z. B. GDB künstlich
-> 60 s anhalten und danach fortsetzen) für V1.0 und V1.2.
+Es wird nichts signalisiert, detacht, neu gestartet oder erneut geflasht.
+Nachträglicher Abschluss bedeutet nur „Mainboard-Erfolg + regulärer
+Hook-Cleanup bestätigt“ – **nicht** „Zielversion bestätigt“ und **nicht**
+„LTE-Kommunikation bereinigt“.
+
+Geprüft: `tests/test_issue71_late_finalize.py` führt den echten Supervisor
+als Prozess gegen einen Stand-in-Dienst (eigener Prozess mit Step-Byte im RAM,
+gelesen über `/proc/PID/mem`) aus – echtes Status-Lesen/Schreiben, echte
+Identitäts- und Lock-Mechanik, 17 Fälle: später Erfolg, später C36E mit
+Zwischenstatus, PHNIX-PID-Wechsel, PID-Wiederverwendung, fehlender/falscher
+Exitnachweis, widersprüchlicher C36E, Boot-Wechsel/fehlende Boot-ID,
+8 parallele `classify` (genau ein Abschluss), parallele Recovery-Aktion bei
+lebendem Lock-Eigentümer, Persistenzfehler, aktiver/hängender Hook.
+Mutationsproben (Exitprüfung, Start-Ticks, Lock, Boot-Prüfung entfernt)
+schlagen jeweils fehl.
+
+## Debugger-Forensik und einmaliger kooperativer SIGINT
+
+Vor jedem Abschluss-Watchdog schreibt der Supervisor **read-only**
+`debugger-forensics.txt`: Identität, `wchan`, `State`/`TracerPid`/
+`SigIgn`/`SigCgt`/`SigBlk`/`SigPnd`/`ShdPnd`, `syscall`, Kinder von Dienst,
+GDB und gdbserver, Socket-Queues auf Port 3039 und das Ende von `gdb.log`.
+Damit lässt sich im Feld unterscheiden, ob GDB, gdbserver oder der Dienst
+hängt. Die Datei ist im Diagnose-ZIP enthalten (ebenso `completion-guard`,
+`hook-status.json.exit`, `detach-sigint.sent`).
+
+`request_cooperative_detach` sendet pro Debugger-Identität **höchstens einen**
+SIGINT (`detach-sigint.sent`). Lab-Befunde (x86, GDB 15 / gdbserver, nicht
+DTU-identisch):
+
+1. Hintergrundjobs einer nicht-interaktiven Shell erben SIGINT/SIGQUIT als
+   ignoriert (`SigIgn 0x6`); GDB 15 installiert seinen Handler selbst neu.
+   Auf der DTU muss `SigCgt` des GDB-Prozesses geprüft werden (steht jetzt in
+   der Forensik).
+2. Gesunder gdbserver: ein SIGINT + Detach-Anforderung → sauberer Detach.
+3. Hängender gdbserver (Feldsymptom: Dienst `t`, `TracerPid` = gdbserver):
+   erster SIGINT ohne Wirkung; ein **zweiter** SIGINT lässt GDB mit
+   „Disconnected from target“ beenden, **ohne** Detach – der Dienst bleibt
+   gestoppt und getract. Deshalb keine Wiederholung.
+4. TERM an gdbserver tötet den getracten Dienst. Hinweis: `cleanup_original_state`
+   der Hooks sendet TERM an gdbserver; im Normalfall erst nach dem Detach,
+   im Hängerfall wäre das zerstörerisch – Hooks sind unverändert (Hash-gepinnt),
+   der Supervisor löst diesen Pfad nicht aus.
+5. Neuer GDB-Reconnect + Detach nach abgebrochener Sitzung → Dienst endet mit
+   SIGTRAP (Exit 133); Rescue gegen hängenden gdbserver läuft in Timeout.
+
+Folgerung: Ein „blinder“ zweiter Attach, SIGCONT- oder Kill-Kaskaden sind
+nicht sicher. Die kontrollierte Recovery bleibt: eigenen Debugger einmal
+kooperativ unterbrechen, Zustand verifizieren; gelingt das nicht, ist der
+explizite LTE-Neustart unter den bestehenden strengen Bedingungen der Weg
+(kein automatischer Modem-Neustart).
+
+## Verwaiste Neustart-Reservierung (ADB-Abbruch)
+
+`/tmp/foxair-dtu-reboot.lock` wurde nur per EXIT-Trap freigegeben. Bei
+ADB-Abbruch erhält die Shell SIGHUP, der EXIT-Trap läuft in mksh/BusyBox
+nicht → die Reservierung blieb bis zum nächsten DTU-Boot und blockierte jedes
+Update mit „DTU reboot reservation blocks prepare“ (Exitcode 24).
+
+Jetzt: Eigentümer `pid:start-ticks boot-id`, Freigabe auch bei HUP/INT/TERM,
+SIGHUP wird erst unmittelbar vor `reboot` ignoriert. Host-`prepare` und beide
+Supervisoren werten gleich aus: frei oder nachweislich verwaist (anderer Boot,
+toter oder wiederverwendeter PID) → kein Block; lebender oder nicht lesbarer
+Eigentümer (auch Altformat ohne `owner`) → weiterhin Block. Verwaiste
+Reservierungen entfernt nur das Neustartskript selbst unter Reap-Lock.
+Tests: `tests/test_reboot_reservation.py` (echte Skripte, echte Prozesse).
+
+## C544-Versionsbestätigung ohne zweiten GDB-Attach (Recherche, nicht umgesetzt)
+
+Ziel: Zielversion bestätigen, ohne Detach zu verzögern und ohne zweiten Attach.
+Nicht zulässig als Bestätigung: erwartete Zielversion, alte Caches, MQTT.
+
+- `updater/common/phnix_modem_info.py` kennt für V1.2 die von C544 befüllten
+  `otaDeviceInfo`-Felder (`BOARD_SOFTWARE_VERSION_ADDRESS = 0x935EA`,
+  Hardware `0x935F8`). Ein **passives** Lesen über `/proc/PID/mem` braucht
+  keinen ptrace-Attach (nur gleiche UID/root und kein Tracer-Konflikt) und
+  würde den Detach nicht verzögern.
+- Beweiskraft nur, wenn (a) ELF-Querverweise zeigen, dass ausschließlich der
+  C544-Handler (`board_softcode_ver_handle`) diese Adresse schreibt, und (b) im
+  selben Boot und bei gleicher Dienstidentität ein Übergang vom Startwert nach
+  C36E 5 beobachtet wird. Ein bloß „richtiger“ Wert kann aus einer früheren
+  C544-Antwort stammen.
+- Die beobachtete MQTT-Veröffentlichung von V3.5 ca. 3 s nach C36E 5 deutet an,
+  dass der Dienst die Version selbst nachfragt; ob dafür dieselbe Speicherstelle
+  geschrieben wird, ist unbestätigt.
+- V1.0: Adresse unbekannt → nicht unterstützt, kein Raten.
+
+Daher bewusst **nicht implementiert**; vorher statische Verifikation (siehe
+offene Punkte). Status bleibt getrennt: Mainboard-Erfolgsmeldung ≠ bestätigte
+Zielversion ≠ bestätigte LTE-Bereinigung.
+
+## Statische Prüfung – Ergebnis
+
+- Race Conditions/Stale Status: behoben durch Kontroll-Lock, Laden der
+  persistierten PIDs, Identitätsvergleich, Boot-ID-Pflicht.
+- PID-Wiederverwendung: `pid:start-ticks` für Dienst, Lock- und
+  Reservierungseigentümer.
+- V1.0/V1.2-Drift: Supervisoren und Hooks gleich gepatcht; Tests laufen
+  jeweils gegen beide Dateien.
+- ADB-Verlust: verwaiste Neustart-Reservierung behoben (s. o.).
+- Mehrfacher GUI-Reattach: nur `busy`-geschützte, lesende `locate`/`status`;
+  der einzige schreibende Pfad darin (später Abschluss) ist per Lock serialisiert.
+- Recovery-Button: bleibt an `completion_recovery_scope == "qemu-experimental"`
+  gebunden; keine Freigabe durch die neuen Pfade.
+- Temp-Dateien: Status/Exit-Nachweis atomar über `.tmp` + `mv`; Lock-Reste
+  werden nur bei nachweislich totem Eigentümer entfernt.
+- POSIX/BusyBox: nur `mkdir`, `read`, `awk`, `sed`, `tr`, `kill -0`; keine
+  Bash-Erweiterungen (`sh -n` beider Supervisoren grün). mksh-Verhalten von
+  `trap ... EXIT` mit `$?` und SIGHUP muss auf der echten DTU bestätigt werden.
+- Simulator vs. Produktion: keine Simulatoränderung in diesem Branch.
+
+## Offene Punkte / dynamische Tests für Codex (Lab, Run `issue71-v12-resume-v35-03` nicht unterbrechen)
+
+1. Später Abschluss V1.0 und V1.2: GDB nach C36E 5 per SIGSTOP > 60 s
+   anhalten (→ `debugger_tracing_stalled`), danach SIGCONT; erwartet:
+   nächste Statusabfrage liefert `completed/success`, Log
+   „late terminal result=success after completion guard“.
+2. Dasselbe mit > 900 s (`board_completion_timeout`).
+3. Hängender gdbserver: `debugger-forensics.txt` prüfen, insbesondere
+   `SigCgt`/`SigIgn` des DTU-GDB; genau ein Eintrag in `detach-sigint.sent`.
+4. Reservierung: ADB während `reboot-check`/Neustartskript trennen →
+   Reservierung muss verschwinden oder als `STALE` gelten; nächstes `prepare`
+   darf nicht mit Exitcode 24 scheitern.
+5. mksh auf der DTU: `trap 'hook_exit_trap $?' EXIT` liefert den echten
+   Exitcode; HUP-Trap greift bei ADB-Abbruch.
+6. C544: ELF-Querverweise auf `0x935EA` (V1.2) – nur der C544-Handler darf
+   schreiben; V1.0-Adresse ermitteln. Erst danach passive Beobachtung erwägen.
