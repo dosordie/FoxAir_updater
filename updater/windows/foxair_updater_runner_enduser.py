@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import sys
 import time
 from datetime import datetime
@@ -870,7 +871,58 @@ class MainWindow(user_gui.MainWindow):
         )
         box.exec()
 
+    def _attach_existing_run_after_prepare(self, code, output) -> bool:
+        """A blocked prepare is an invitation to monitor, not to prepare again."""
+        if code == 0:
+            return False
+        failure = self._runner_json(output)
+        if not isinstance(failure, dict) or failure.get("ok") is not False:
+            return False
+        match = re.fullmatch(
+            r"active DTU OTA run blocks prepare: ([A-Za-z0-9._-]{1,96})",
+            str(failure.get("error") or ""),
+        )
+        if not match:
+            return False
+        run_id = match.group(1)
+        # Clear any queued new start, including when the user clicked Update
+        # rather than Vorprüfung. Read the exact existing run only.
+        self._runner_autostart_after_prepare = False
+        self._runner_prepared_manifest = None
+        self._runner_run_id = run_id
+        self._runner_active = True
+        self._runner_terminal = False
+        self._runner_abort_allowed = False
+        self._runner_acknowledged = False
+        user_gui.runner.legacy.MainWindow._done(self, "handled-result", code, output)
+        self._flow_title = "Laufendes Firmwareupdate erkannt"
+        self._set_step("runner-reattach", "info", "Ein Firmwareupdate läuft bereits auf dem LTE-Modem. Die Überwachung wird automatisch verbunden.")
+        self._log("[DTU Runner] Vorhandener Update-Lauf erkannt; Status wird automatisch gelesen.")
+        self._runner_timer.start()
+        self._buttons()
+        self._run_runner("runner-status", "status", "--run-id", run_id)
+        return True
+
+    def _ensure_attached_run_monitoring(self, status: dict) -> None:
+        """Restore the independent PHNIX source for a run attached from status."""
+        if (not status.get("run_id") or status.get("state") != "running"
+                or status.get("terminal") is not False):
+            return
+        capture = getattr(self, "_debug_capture", None)
+        if capture is not None and capture.has_consumer("update"):
+            return
+        manifest_text = self.update_manifest.text().strip()
+        manifest = Path(manifest_text) if manifest_text else None
+        if manifest is not None and not manifest.is_file():
+            manifest = None
+        self._start_automatic_logs(manifest)
+        self._write_automatic_log_only(
+            f"[FoxAir Updater] Version {base.APP_VERSION} – autonomer DTU-Runner"
+        )
+        self._log("[DTU Runner] PHNIX-Debugstream für laufendes Firmwareupdate verbunden.")
+
     def _render_runner_status(self, status: dict) -> None:
+        self._ensure_attached_run_monitoring(status)
         # Store the terminal classification before the inherited renderer calls
         # _buttons(), so recovery-required runs never briefly enable Cleanup.
         self._runner_result_type = str(status.get("result_type") or "")
@@ -1017,6 +1069,9 @@ class MainWindow(user_gui.MainWindow):
         if op in self.QUIET_RUNNER_OPS and output:
             for line in str(output).splitlines():
                 self._write_automatic_log_only(line)
+
+        if op == "runner-prepare" and self._attach_existing_run_after_prepare(code, output):
+            return
 
         # The manual firmware-page status button must not tear down a healthy
         # Remote-ADB connection just to read runner state. Try the read-only

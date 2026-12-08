@@ -631,7 +631,7 @@ class MainWindow(desktop.MainWindow):
             ):
                 self._confirm_serial_completion(self._update_run_generation)
 
-    def _start_automatic_logs(self, manifest: Path) -> None:
+    def _start_automatic_logs(self, manifest: Path | None) -> None:
         self._finish_automatic_logs()
         self._update_run_generation += 1
         generation = self._update_run_generation
@@ -646,8 +646,9 @@ class MainWindow(desktop.MainWindow):
         self._serial_reattach_started_generation = None
         self._phnix_transfer_event = None
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        firmware_directory = manifest.parent
-        directory = firmware_directory / "Logs"
+        # Reattachment is also possible without selecting the original firmware.
+        firmware_directory = manifest.parent if manifest is not None else base.data_dir()
+        directory = firmware_directory / "Logs" if manifest is not None else firmware_directory
         try:
             directory.mkdir(exist_ok=True)
             self._automatic_log = (directory / f"FoxAir_Update_{stamp}.log").open("a", encoding="utf-8")
