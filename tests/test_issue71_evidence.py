@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 
-from updater.common.ota_completion_display import active_reboot_allowed, completion_display, completion_actions_allowed
+from updater.common.ota_completion_display import active_reboot_allowed, completion_display, completion_actions_allowed, display_confirmation_allowed
 
 PAYLOAD = Path(__file__).resolve().parents[1] / "updater/dtu_ota/payload"
 SUPERVISORS = [PAYLOAD / n for n in ("dtu_ota_supervisor.sh", "dtu_ota_supervisor_v10.sh")]
@@ -163,6 +163,36 @@ C36E_CONFLICT=false C36E_LAST_STATUS=6; ! completion_board_ready
 C36E_LAST_STATUS=5 LENGTH=289805; ! completion_board_ready
 """
         self.run_both(setup, body, ["completion_board_ready"])
+
+    def test_step6_display_observation_does_not_authorize_recovery(self):
+        setup = """
+json_number() { echo 292986; }
+completion_recovery_enabled() { test "$LAB" = true; }
+status_bool() { echo false; }
+status_string() { echo recovery-required; }
+runner_identity() { return 1; }
+boot_fingerprint() { echo "$CURRENT_BOOT"; }
+read_process_u8() { echo "$BOARD_STEP"; }
+uptime_seconds() { echo "$NOW"; }
+BOARD_SUCCESS_REPORTED=true BOARD_STEP=6 C36E_LAST_STATUS=5 C36E_CONFLICT=false
+C5A8_SENT=true OFFSET=292824 LENGTH=292986
+RECOVERY=required TRANSFER_STARTED=true ORIGINAL_AUTH=true
+RUN_ID=test PID_FILE="$RUN_DIR/runner.pid" BOOT_ID=boot-a CURRENT_BOOT=boot-a
+SERVICE_PID=123 BOARD_OTA_STEP_ADDR=1 LAB=true NOW=200
+LAST_TRANSFER_UPTIME=100 LAST_OTA_UPTIME=110 LAST_GDB_UPTIME=110 GDB_EVENT_COUNT=1
+"""
+        body = """
+display_confirmation_ready
+! completion_board_ready
+NOW=169; ! display_confirmation_ready
+NOW=200 OFFSET=140000; ! display_confirmation_ready
+OFFSET=292824 C36E_CONFLICT=true; ! display_confirmation_ready
+C36E_CONFLICT=false CURRENT_BOOT=boot-b; ! display_confirmation_ready
+CURRENT_BOOT=boot-a LAB=false; ! display_confirmation_ready
+LAB=true; echo new-event >> "$HOOK_STATUS.gdb-events"; ! display_confirmation_ready
+"""
+        self.run_both(setup, body, ["completion_board_ready", "display_confirmation_ready"],
+                      {"runner.pid": b"0", "hook.gdb-events": b"event\n"})
 
     def test_sixty_second_tracing_boundary_attempts_only_cooperative_recovery(self):
         setup = """
@@ -328,3 +358,19 @@ class RebootPresentationTests(unittest.TestCase):
                 self.assertFalse(completion_actions_allowed({**status, key: value}))
         # Manual evidence must remain possible without a fresh C544.
         self.assertTrue(completion_actions_allowed({**status, "target_version_confirmed": False}))
+
+
+    def test_step6_display_evidence_only_for_new_lab_payload(self):
+        status = {**self.status(), "board_ota_step": 6,
+                  "display_evidence_only_supported": True,
+                  "transfer_started": True, "original_service_authoritative": True,
+                  "last_transfer_uptime": 2700, "last_ota_uptime": 2700}
+        self.assertTrue(display_confirmation_allowed(status))
+        self.assertFalse(completion_actions_allowed(status))
+        self.assertFalse(active_reboot_allowed(status))
+        for key, value in [("display_evidence_only_supported", False),
+                           ("completion_recovery_scope", "unvalidated"),
+                           ("last_gdb_uptime", 2741), ("offset", 140000),
+                           ("observed_boot_id", "boot-b"), ("c36e_conflict", True)]:
+            with self.subTest(key=key):
+                self.assertFalse(display_confirmation_allowed({**status, key: value}))

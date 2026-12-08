@@ -22,7 +22,7 @@ import foxair_updater_operator_display as operator
 import foxair_updater_traffic as traffic
 from updater.common.adb_transport import AdbClient
 from updater.common.dtu_reboot import reboot_idle_dtu
-from updater.common.ota_completion_display import active_reboot_allowed, completion_actions_allowed
+from updater.common.ota_completion_display import active_reboot_allowed, completion_actions_allowed, display_confirmation_allowed
 from updater.dtu_ota.client import DtuOtaClient
 from updater.common.phnix_modem_info import PhnixModemInfo
 from updater.common.phnix_service_restart import restart_phnix_iot_service
@@ -260,7 +260,7 @@ class MainWindow(traffic.MainWindow):
         return False
 
     def _confirm_board_version(self):
-        if not completion_actions_allowed(self._completion_action_status):
+        if not display_confirmation_allowed(self._completion_action_status):
             return
         if self._defer_completion_click(self._confirm_board_version) or self.busy:
             return
@@ -272,7 +272,10 @@ class MainWindow(traffic.MainWindow):
 
     def _completion_action(self, action, version=None):
         status = self._completion_action_status
-        if not completion_actions_allowed(status):
+        if action == "confirm-display":
+            if not display_confirmation_allowed(status):
+                return
+        elif not completion_actions_allowed(status):
             return
         if action == "recover-communication" and status.get("completion_recovery_scope") != "qemu-experimental":
             return
@@ -619,7 +622,10 @@ class MainWindow(traffic.MainWindow):
             # Clicks during the read are deferred and rechecked before execution.
             allowed = ((not self.busy or getattr(self, "_passive_runner_poll", False))
                        and self._adb_ready() and completion_actions_allowed(status))
-            self.board_version_confirm_btn.setEnabled(allowed)
+            self.board_version_confirm_btn.setEnabled(
+                (not self.busy or getattr(self, "_passive_runner_poll", False))
+                and self._adb_ready() and display_confirmation_allowed(status)
+            )
             self.communication_recover_btn.setEnabled(allowed and status.get("completion_recovery_scope") == "qemu-experimental")
 
 

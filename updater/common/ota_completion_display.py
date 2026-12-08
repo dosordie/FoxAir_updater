@@ -88,3 +88,27 @@ def completion_actions_allowed(status):
         and status.get("boot_id")
         and status.get("boot_id") == status.get("observed_boot_id")
     )
+
+
+
+def display_confirmation_allowed(status):
+    """Allow evidence collection separately; never use this for restart."""
+    if completion_actions_allowed(status):
+        return True
+    if (status.get("display_evidence_only_supported") is not True
+            or status.get("completion_recovery_scope") != "qemu-experimental"
+            or status.get("board_ota_step") != 6
+            or status.get("transfer_started") is not True
+            or status.get("original_service_authoritative") is not True):
+        return False
+    # Reuse the non-step UI predicates without relaxing the recovery gate.
+    if not completion_actions_allowed({**status, "board_ota_step": 12}):
+        return False
+    now = status.get("observed_uptime")
+    if type(now) is not int:
+        return False
+    for key in ("last_transfer_uptime", "last_ota_uptime", "last_gdb_uptime"):
+        value = status.get(key)
+        if type(value) is not int or value <= 0 or now - value < 60:
+            return False
+    return True

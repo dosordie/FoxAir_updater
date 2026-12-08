@@ -164,7 +164,7 @@ write_status() {
     test "$STARTED_AT" != 0 || STARTED_AT=$now
     tmp=$STATUS.tmp.$$
     case "$SERVICE_PID" in ''|*[!0-9]*) SERVICE_PID=0 ;; esac
-    printf '{"schema":"%s","run_id":"%s","state":"%s","phase":"%s","terminal":%s,"progress":%s,"offset":%s,"length":%s,"transfer_started":%s,"original_service_authoritative":%s,"abort_allowed":%s,"recovery":"%s","recovery_attempts":%s,"resume_baseline_offset":%s,"recovery_deadline_at":%s,"reason":"%s","detail":"%s","result_type":"%s","runner_pid":%s,"hook_pid":%s,"service_pid":%s,"started_at":%s,"last_activity_at":%s,"updated_at":%s,"package_sha256":"%s","firmware_sha256":"%s","board_ota_step":%s,"c36e_seen":%s,"c36e_status":%s,"c36e_initial_status":%s,"c36e_last_status":%s,"c36e_event_count":%s,"c36e_duplicate_count":%s,"c350_sent":%s,"c357_sent":%s,"c5a8_sent":%s,"state_restored":%s,"service_restart_requested":%s,"service_restart_verified":%s,"mqtt_isolation_requested":%s,"mqtt_isolated":%s,"boot_id":"%s","heartbeat_uptime":%s,"last_transfer_uptime":%s,"last_ota_uptime":%s,"last_gdb_uptime":%s,"completion_started_uptime":%s,"tracing_stop_since_uptime":%s,"board_success_confirmed":%s,"cleanup_confirmed":%s,"board_success_reported":%s,"board_success_report_step":%s,"target_version_confirmed":%s,"c36e_conflict":%s,"target_version_source":"%s","started_uptime":%s,"gdb_event_count":%s,"completion_recovery_scope":"%s"}\n' \
+    printf '{"schema":"%s","run_id":"%s","state":"%s","phase":"%s","terminal":%s,"progress":%s,"offset":%s,"length":%s,"transfer_started":%s,"original_service_authoritative":%s,"abort_allowed":%s,"recovery":"%s","recovery_attempts":%s,"resume_baseline_offset":%s,"recovery_deadline_at":%s,"reason":"%s","detail":"%s","result_type":"%s","runner_pid":%s,"hook_pid":%s,"service_pid":%s,"started_at":%s,"last_activity_at":%s,"updated_at":%s,"package_sha256":"%s","firmware_sha256":"%s","board_ota_step":%s,"c36e_seen":%s,"c36e_status":%s,"c36e_initial_status":%s,"c36e_last_status":%s,"c36e_event_count":%s,"c36e_duplicate_count":%s,"c350_sent":%s,"c357_sent":%s,"c5a8_sent":%s,"state_restored":%s,"service_restart_requested":%s,"service_restart_verified":%s,"mqtt_isolation_requested":%s,"mqtt_isolated":%s,"boot_id":"%s","heartbeat_uptime":%s,"last_transfer_uptime":%s,"last_ota_uptime":%s,"last_gdb_uptime":%s,"completion_started_uptime":%s,"tracing_stop_since_uptime":%s,"board_success_confirmed":%s,"cleanup_confirmed":%s,"board_success_reported":%s,"board_success_report_step":%s,"target_version_confirmed":%s,"c36e_conflict":%s,"target_version_source":"%s","started_uptime":%s,"gdb_event_count":%s,"completion_recovery_scope":"%s","display_evidence_only_supported":true}\n' \
         "$SCHEMA" "$RUN_ID" "$state" "$phase" "$terminal" "$PROGRESS" "$OFFSET" "$LENGTH" \
         "$TRANSFER_STARTED" "$ORIGINAL_AUTH" "$ABORT_ALLOWED" "$RECOVERY" "$RECOVERY_ATTEMPTS" "$RESUME_BASELINE_OFFSET" "$RECOVERY_DEADLINE_AT" \
         "$(json_escape "$reason")" "$(json_escape "$detail")" "$RESULT_TYPE" "$$" "$HOOK_PID" "$SERVICE_PID" \
@@ -873,20 +873,56 @@ completion_control_identity() {
     SERVICE_PID=$(single_service_pid) || return 1
 }
 
+display_confirmation_ready() {
+    # This gate records a user's observation only; it never grants detach,
+    # reboot, terminal success or cleanup. Keep completion_board_ready strict.
+    completion_board_ready && return 0
+    test "$BOARD_STEP" = 6 || return 1
+    completion_recovery_enabled || return 1
+    test "$(status_bool terminal)" = false || return 1
+    test "$(status_string phase)" = recovery-required || return 1
+    test "$RECOVERY" = required && test "$TRANSFER_STARTED" = true &&
+        test "$ORIGINAL_AUTH" = true || return 1
+    runner_identity "$(cat "$PID_FILE" 2>/dev/null)" "$RUN_ID" && return 1
+    test "$BOARD_SUCCESS_REPORTED" = true &&
+        test "$C36E_LAST_STATUS" = 5 && test "$C36E_CONFLICT" = false &&
+        test "$C5A8_SENT" = true && test "$OFFSET" -gt 0 &&
+        test "$LENGTH" = "$(json_number firmware_size)" &&
+        test "$LENGTH" -gt 0 && test "$OFFSET" -lt "$((LENGTH + 168))" &&
+        test "$((LENGTH - OFFSET))" -lt 168 || return 1
+    test -n "$BOOT_ID" && test "$BOOT_ID" = "$(boot_fingerprint)" || return 1
+    test "$(read_process_u8 "$SERVICE_PID" "$BOARD_OTA_STEP_ADDR")" = 6 || return 1
+    test -r "$HOOK_STATUS.gdb-events" || return 1
+    test "$(wc -l < "$HOOK_STATUS.gdb-events" | tr -d '[:space:]')" = "$GDB_EVENT_COUNT" || return 1
+    evidence_now=$(uptime_seconds)
+    case "$evidence_now" in ''|*[!0-9]*) return 1 ;; esac
+    for observed in "$LAST_TRANSFER_UPTIME" "$LAST_OTA_UPTIME" "$LAST_GDB_UPTIME"; do
+        case "$observed" in ''|0|*[!0-9]*) return 1 ;; esac
+        test "$((evidence_now - observed))" -ge 60 || return 1
+    done
+    return 0
+}
+
 confirm_display_action() {
     test "$#" = 3 || exit 110
     wire=$3
     case "$wire" in [0-9][0-9][0-9][0-9]) ;; *) exit 110 ;; esac
     completion_control_identity || exit 110
     load_status_state
-    completion_board_ready || exit 110
+    display_confirmation_ready || exit 110
     test "$wire" = "$(json_string wire_version)" || exit 110
     test "$(status_string boot_id)" = "$(boot_fingerprint)" || exit 110
     printf '%s %s\n' "$wire" "$(boot_fingerprint)" > "$RUN_DIR/display-version.confirm.tmp.$$" || exit 110
-    mv "$RUN_DIR/display-version.confirm.tmp.$$" "$RUN_DIR/display-version.confirm"
+    mv "$RUN_DIR/display-version.confirm.tmp.$" "$RUN_DIR/display-version.confirm" || exit 110
     if runner_identity "$(cat "$PID_FILE")" "$RUN_ID"; then exit 0; fi
     version_evidence
-    must_write_status running recovery-required false version_confirmed "Running target version explicitly confirmed at the display. Communication recovery remains pending."
+    if test "$BOARD_STEP" = 6; then
+        # The existing guard and its reason remain in force. This is evidence,
+        # not authorization. Do not drop the OTA lock or alter the service.
+        must_write_status running recovery-required false "$(status_string reason)" "Display observation recorded; internal board completion and communication recovery remain unconfirmed."
+    else
+        must_write_status running recovery-required false version_confirmed "Running target version explicitly confirmed at the display. Communication recovery remains pending."
+    fi
 }
 
 recover_communication_action() {

@@ -191,3 +191,26 @@ Die bisherigen UART-/Yield-Adressen und Parser-Injection wurden nicht geändert.
 Keiner der neuen unvalidierten Recovery-Pfade ist für echte Hardware freigegeben.
 Der optionale Original-V1.0-ELF-Test wurde zusätzlich auf der VM mit der dortigen
 Originaldatei ausgeführt und bestanden (18 gepinnte Einsprungstellen).
+
+## Lab-Folgebefund: C36E 5 bei Step 6 (08.12.2026)
+
+Run `20261208-112714-3500`: V1.0, Ziel V3.5, 292824/292986 persistierte Bytes,
+C36E 1/2/3/5, letzte Boardmeldung bei Step 6, Originaldienst verarbeitet die neue
+Version und MQTT bleibt aktiv. Der Abschlusswatchdog greift nach 901 Sekunden,
+Lock/HTTP bleiben erhalten. Laut V1.2-RE setzt der C36E-5-Handler Offset/Länge
+zurück, wechselt aber nur aus Step 12 in Step 5/Erfolgsreport. Daher ist das
+Ausbleiben des terminalen Breakpoints nicht automatisch ein GDB-Bug; die letzte
+C371-Antwort und der Step-6/12-Übergang im Simulator sowie die V1.0-Instruktionen
+müssen getrennt überprüft werden. Kein Step-6-Erfolg und kein Step-6-Reboot.
+
+Der neue Lab-Kandidat trennt das Sammeln einer ausdrücklich am Display
+abgelesenen Zielversion von der Recovery-Freigabe. Bei Step 6 sind zusätzlich
+Guarded-Timeout, passende Boot-ID, keine neue OTA-/GDB-Aktivität seit 60 s,
+unveränderte GDB-/C36E-Evidenz, Transfer-Endbereich und genaue Run-/Paket-/Dienst-
+Identität erforderlich. Nur der neue Runner publiziert die Capability
+`display_evidence_only_supported`; ältere installierte Runner werden nicht
+umgeschrieben. Die Bestätigung verändert weder Step, Lock, Staging, Dienst,
+Debugger noch terminales Ergebnis. Die bisherigen Step-12-Recovery-Gates
+bleiben zwingend, auch bei bestätigter Version. Eine alternative aktive
+Recovery ist nicht freigegeben; unabhängiger Board-Abschlussnachweis und
+dynamische Abnahme beider Varianten sind weiterhin offen (Issue #71).
