@@ -48,6 +48,10 @@ service_pid() {
     done
     if test -z "$PID" && test -f /data/phnixIot4G.tls-lab; then
         for proc in /proc/[0-9]*; do
+            # Match the emulator executable, not its timeout/chroot parent.
+            case "$(readlink "$proc/exe" 2>/dev/null || true)" in
+                */qemu-arm|*/qemu-arm-static) ;; *) continue ;;
+            esac
             cmd=$(tr '\000' ' ' < "$proc/cmdline" 2>/dev/null || true)
             case "$cmd" in *qemu-arm-static*phnixIot4G.tls-lab*) basename "$proc"; return 0 ;; esac
         done
@@ -691,7 +695,7 @@ set architecture arm
 set pagination off
 set confirm off
 handle SIGILL nostop noprint pass
-handle SIGINT stop noprint nopass
+handle SIGINT stop print nopass
 $symbol_command
 target remote 127.0.0.1:12345
 set \$version_site = (unsigned int)&board_softcode_ver_handle

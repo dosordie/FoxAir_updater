@@ -30,4 +30,4 @@ class V10PayloadTests(unittest.TestCase):
                          V12_HOOK_SHA256)
 
 
-V12_HOOK_SHA256 = "11c8c7318c6e18fa87541e4234a8351950019909a510cffa46b990131f5632f3"
+V12_HOOK_SHA256 = "00b08ce959e8c5b09b634a3d7522c260b4fc92ce42bc18631b2affe7d7e4e728"

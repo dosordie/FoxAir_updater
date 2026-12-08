@@ -12,11 +12,31 @@ Debugger-/Recovery-Eingriffe sind auf physischer Hardware weiterhin gesperrt.
 `completion_recovery_scope` ist dort `unvalidated`. Die Sperre gilt direkt in
 beiden DTU-Supervisoren und im Versionsprobe-Helfer, zusätzlich zur GUI.
 
-Die abschließende QEMU-Abnahme war nicht möglich: SSH auf `192.168.10.70:22`
-lief in einen Verbindungs-Timeout; auch TCP 5038 war nicht erreichbar. Es wurde
-nichts auf die VM installiert. Insbesondere ist SIGINT an Batch-GDB mit
-anschließendem Detach **noch nicht dynamisch validiert**. Ein bloßer lokaler
-Shelltest gilt dafür ausdrücklich nicht als Nachweis.
+Die VM ist inzwischen wieder erreichbar. Die dynamische Abnahme läuft mit
+isoliertem TCP-ADB (Seriennummer `foxair-vm`). Ein vollständiger V1.2-Lauf
+`issue71-v12-success-02` endete mit `success`, C36E 5, Step 12 und bestätigtem
+Cleanup. Die zuvor gestartete Gleichversion wurde erwartungsgemäß ohne
+Firmwareblöcke abgelehnt. Die automatische Versionsbestätigung blieb beim ersten
+V1.2-Lauf korrekt aus: der optionale Lab-Probe-Helfer startete wegen einer
+mehrdeutigen Prozessauswahl nicht. V1.0 wird gerade vollständig getestet.
+
+Die Lab-Korrekturen wählen nur das echte QEMU-Executable (nicht `timeout` oder
+`chroot`), unterstützen gepinnte `adb -s`-Abfragen und melden die neue Boardversion
+erst nach quittiertem Status 5. Ein echter PTY-Protokolltest mit zwei vollständig
+geprüften Blöcken bestätigt, dass davor weiterhin die alte Version zurückkommt.
+
+Ein unabhängiger Wegwerf-ARM-Prozess zeigte: Remote-Ctrl-C/SIGINT an GDB allein
+unterbricht den QEMU-User-Stub hier nicht zuverlässig. Ein labseitiger SIGTRAP-
+Debuggerstop mit anschließendem Detach funktioniert; der Zielprozess läuft weiter.
+Der QEMU-GDB-Wrapper bildet diesen Transportunterschied ausschließlich im Lab ab
+und prüft zuvor QEMU-Executable, Prozess-Startzeit und den tatsächlich vom eigenen
+GDB gehaltenen Loopback-Socket. Das ist keine Freigabe desselben Eingriffs für
+physische Hardware. Die reale Runner-/Hook-Recovery bleibt weiterhin gesperrt.
+
+Der reproduzierbare Probe liegt unter `devtools/issue71_gdb_interrupt_probe.py`.
+`devtools/issue71_lab_campaign.py --observe RUN_ID` beobachtet über echtes
+Loopback-TCP-ADB und sichert begrenzte Run-/RS485-/GDB-Nachweise unter `results/`,
+bevor ein DTU-Versionswechsel die alten Simulatorläufe entfernen kann.
 
 ## Statusquellen und Mainboard-Erfolg
 
@@ -130,7 +150,7 @@ keinen ungeschützten neuen Reboot-CLI-Schalter.
 
 ## Prüfungen und noch offene Lab-Abnahme
 
-Lokal wurden 321 Python-Tests unter WSL ausgeführt: 320 bestanden, einer
+Lokal wurden 325 Python-Tests unter WSL ausgeführt: 324 bestanden, einer
 übersprungen (optionaler Original-V1.0-ELF-Test ohne konfigurierte lokale
 Binärdatei). POSIX-Shellprüfung beider Payloads und Python-Kompilierung bestanden. Die ergänzten Shell-Fixtures führen beide getrennten
 Supervisorimplementierungen aus. Geprüft sind wiederholtes Polling, Konflikte,
@@ -169,3 +189,5 @@ muss den jeweiligen Fehlerfall tatsächlich nachweisen können.
 
 Die bisherigen UART-/Yield-Adressen und Parser-Injection wurden nicht geändert.
 Keiner der neuen unvalidierten Recovery-Pfade ist für echte Hardware freigegeben.
+Der optionale Original-V1.0-ELF-Test wurde zusätzlich auf der VM mit der dortigen
+Originaldatei ausgeführt und bestanden (18 gepinnte Einsprungstellen).

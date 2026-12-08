@@ -85,6 +85,8 @@ def parse_args():
     )
     parser.add_argument("--firmware", help="firmware staged by the updater; loaded after C357")
     parser.add_argument("--board-version", default="0033", help="installed four-digit wire version")
+    parser.add_argument("--post-update-version-delay", type=float, default=3.0,
+                        help="lab board boot C544 report after acknowledged status 5; negative disables it")
     parser.add_argument(
         "--timing-profile", default="fast", choices=tuple(TIMING_PROFILES),
         help="fast developer timing or measured V3.4 live-update timing",
@@ -167,6 +169,7 @@ def main():
     reconstructed = bytearray()
     completion_state = "transfer"
     last_c5a8_seen_at = None
+    post_version_report_at = None
     with open(args.transcript, "a", encoding="utf-8", buffering=1) as transcript, \
          open(args.from_app, "ab", buffering=0) as from_app, \
          open(args.to_app, "ab", buffering=0) as to_app:
@@ -186,6 +189,12 @@ def main():
             f"promotion-total={timing['status_visible'] + timing['promotion']:.0f}s\n"
         )
         while True:
+            if post_version_report_at is not None and time.monotonic() >= post_version_report_at:
+                version_report = board_software_info_frame(args.board_version)
+                os.write(fd, version_report)
+                to_app.write(version_report)
+                transcript.write(f"{time.time():.6f} BOARD -> DTU c544-post-update version={args.board_version} {version_report.hex(' ')}\n")
+                post_version_report_at = None
             for _, _ in selector.select(timeout=0.25):
                 try:
                     # A C5A8 block is 183 bytes.  Capping reads at one frame
@@ -394,6 +403,9 @@ def main():
                         completion_state = "wait-status5-ack"
                     else:
                         completion_state = "complete"
+                        args.board_version = offered_version
+                        if args.post_update_version_delay >= 0:
+                            post_version_report_at = time.monotonic() + args.post_update_version_delay
                         transcript.write(
                             f"{time.time():.6f} VERIFIED promotion status=5 acked; "
                             "staging-md5=ok copy=simulated target-md5=ok commit=simulated\n"
