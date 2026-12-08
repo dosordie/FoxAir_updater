@@ -30,4 +30,5 @@ class V10PayloadTests(unittest.TestCase):
                          V12_HOOK_SHA256)
 
 
-V12_HOOK_SHA256 = "00b08ce959e8c5b09b634a3d7522c260b4fc92ce42bc18631b2affe7d7e4e728"
+# Reviewed Issue #71: opt-in QEMU observation and lab-only offline C544 symbol resolution.
+V12_HOOK_SHA256 = "ce5cb40ed461052f4be6b51c55b16ac38c1e9148128ad80419e8337b261f6587"

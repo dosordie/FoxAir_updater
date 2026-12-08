@@ -244,3 +244,18 @@ DTU-Offset bleibt separat zu messen. Das ist besonders wichtig beim beobachteten
 Step-6-Fall (letzter persistierter Offset 292824 bei Länge 292986). Noch nicht
 bewiesen ist, ob der letzte C371 beim DTU-Worker verloren ging oder ein anderer
 Ablauf den Step-6→12-Übergang verhindert hat.
+
+**Konkreter UART-Verdacht aus dem Fehlversuch:** Im LTE-Log des Diagnosepakets
+`FoxAir_Diagnose_20261208-115213.zip`, Datei
+`host/day/FoxAir_Update_20261208-114326_LTE.log`, meldet der Originaldienst
+um 11:43:27.130, 11:43:30.106 und 11:43:48.361 jeweils
+`LEN_D_0 = 13 ,len = 32` und `modbus校验失败` (Modbus-Prüfung fehlgeschlagen).
+32 Bytes entsprechen genau einem 17-Byte-C371 und einem 15-Byte-C36E des
+Simulators. Der erfolgreiche V1.0-Lauf hat einen bestätigten Step 12;
+der Fehlversuch behält den letzten Blockstart als persistenten Offset und
+empfängt C36E3/5 bei Step 6. Das stützt die Hypothese gemeinsam gelesener
+Frames bzw. eines verlorenen letzten ACKs; die tatsächliche Bytefolge im
+betroffenen read() und das V1.0-ACK-Handling müssen noch bestätigt werden.
+Beim nächsten Lab-Test vollständigen `ttyHSL2-transcript.txt`, UART-read-Trace,
+letzten C371 und den Step-/Offset-Übergang erfassen. Nicht durch erzwungenen
+Stepwechsel, künstliche RAM-Werte oder gelockerte Recovery-Gates kaschieren.
