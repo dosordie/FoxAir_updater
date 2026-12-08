@@ -165,7 +165,7 @@ def parse_args():
     )
     parser.add_argument("--resume-state", help="persist next confirmed C5A8 block across LTE restarts")
     parser.add_argument("--resume-timing", choices=("off", "original", "fast"), default="off",
-                        help="C5A8 inactivity -> fallback -> unsolicited C544; original 2x466.667s, fast 2x10s")
+                        help="C5A8 inactivity -> fallback -> unsolicited C544; original 2x466.667s, fast 2x40s")
     parser.add_argument(
         "--fault-scenario", default="success",
         choices=("success", "c350-status0", "no-c350-status", "no-c357-status",
@@ -444,7 +444,7 @@ def main():
                         offered_code = request[9:17].decode("ascii")
                         offered_version = request[17:21].decode("ascii")
                         transcript.write(
-                            f"{time.time():.6f} PARSED c350 ssid={offered_ssid:04d} "
+                            f"{time.time():.6f} PARSED c350 ssid={offered_ssid:04X} "
                             f"softwareCode={offered_code} version={offered_version} "
                             f"boardVersion={args.board_version}\n"
                         )
