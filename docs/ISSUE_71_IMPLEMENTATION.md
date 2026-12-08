@@ -1,61 +1,171 @@
 # Issue 71 — Entwicklungsstand
 
-Branch `work/issue-71-ota-watchdog`, Stand 08.12.2026.
+Branch `work/issue-71-ota-watchdog`, Stand 08.12.2026. Aufbauend auf `e4ca33e`.
+Kein Merge nach `main`, kein Release und keine Installation auf einer realen DTU.
 
-Beide getrennten Supervisoren beobachten nach dem Transfer einen eigenen
-Abschlusszeitraum von 900 Sekunden auf Basis von /proc/uptime. Die
-Statusdateien enthalten getrennte Uptime-Werte für Heartbeat, Offsetfortschritt,
-C36E- und GDB-Ereignisse. GDB schreibt SSID-geprüfte C36E-Ereignisse in
-runlokale Sidecar-Dateien. Der Supervisor protokolliert Änderungen des
-Prozess-/Tracerzustands und liest den Hook-Status pro Schleifendurchlauf
-aus einer konsistenten Kopie.
+## Freigabestand
 
-Ein über 60 Sekunden unveränderter eigener Tracing-Stop nach der Übertragung
-oder ein Ablauf der Abschlussfrist führt zu Recovery mit erhaltenem Lock,
-HTTP-Staging und Diagnose. Die Ursache des ursprünglichen Hängers ist weiter
-offen. Automatische Debugger-Abbruch-/Detach-Eingriffe sind für diesen Zustand
-noch nicht dynamisch validiert. Der aktuelle Pfad erhält deshalb den Zustand.
+Die C36E-Korrektur und die getrennte Mainboard-Erfolgsanzeige sind umgesetzt und
+lokal getestet. Frische C544-Beobachtung, kooperativer GDB-Detach und ein aktiver
+45-Minuten-Neustart sind als **Lab-Kandidaten** implementiert. Diese neuen
+Debugger-/Recovery-Eingriffe sind auf physischer Hardware weiterhin gesperrt.
+`completion_recovery_scope` ist dort `unvalidated`. Die Sperre gilt direkt in
+beiden DTU-Supervisoren und im Versionsprobe-Helfer, zusätzlich zur GUI.
 
-Board-Erfolg und Cleanup werden getrennt gespeichert. Der Supervisor wartet
-nach der bestehenden Erfolgsgrenze auf den Hook-Exit und prüft Prozessidentität,
-Servicehash, TracerPid, Prozesszustand, Runtime-Marker, Watchdogs und Cloud-Sperre.
-Der bestehende paketierte Hook-Exit-Race-Fix bleibt enthalten und liest nun
-ebenfalls einen frischen Status-Snapshot.
+Die abschließende QEMU-Abnahme war nicht möglich: SSH auf `192.168.10.70:22`
+lief in einen Verbindungs-Timeout; auch TCP 5038 war nicht erreichbar. Es wurde
+nichts auf die VM installiert. Insbesondere ist SIGINT an Batch-GDB mit
+anschließendem Detach **noch nicht dynamisch validiert**. Ein bloßer lokaler
+Shelltest gilt dafür ausdrücklich nicht als Nachweis.
 
-In der letzten Registerkarte Erweitert steht LTE-Modem neu starten neben dem
-bestehenden Dienstneustart. Die Aktion pinnt eine eindeutige ADB-Seriennummer,
-prüft den bekannten Servicebuild und reserviert den Neustart gegen einen
-gleichzeitigen Runnerstart. Auf dem Modem werden Lock und OTA-Marker nochmals
-unmittelbar vor dem Reboot geprüft. Danach werden neue Boot-ID und laufender,
-ungetracter Originaldienst mit passendem Hash geprüft. Erfolgreiche passive
-Statusabfragen erzeugen keine wiederholten Exit-0-Zeilen im sichtbaren GUI-Log.
+## Statusquellen und Mainboard-Erfolg
 
-Aktive und verwaiste OTA-Läufe sperren den manuellen Neustart. Die im Issue
-vorgeschlagene Freigabe nach 45 Minuten bleibt bis zur Validierung der
-Recovery-Fälle ausstehend. Die Zeit allein schaltet den Button nicht frei.
+Die runlokale C36E-Ereignisdatei hat bei jedem Poll Vorrang vor dem älteren
+`c36e_status` des Hook-Snapshots. Wiederholtes Polling ohne neue Ereignisse setzt
+Status 5 deshalb nicht mehr auf Status 1 zurück. Der beim Ereignis beobachtete
+Board-Step ist nicht automatisch der spätere aktuelle Step; nach einer
+Erfolgsmeldung wird dieser separat aus dem laufenden Dienst gelesen.
 
-Lokale Shell-/Python-Regressionen sind vorbereitet und ausgeführt. Die
-VM-Abnahme inklusive GDB-Stillstand, vollständigem Transfer, Resume,
-USB-Unterbrechungen, GUI-Verfügbarkeit und Reboot/Reconnect folgt separat.
-Die vorgeschlagenen 60-/900-Sekunden-Grenzen müssen dabei geprüft werden.
+`board_success_reported` erhält die Erfolgshistorie. Eine spätere abweichende
+C36E-Meldung, etwa 6 nach 5, setzt dauerhaft `c36e_conflict`. Auch ein anschließendes
+5 hebt den Widerspruch nicht auf. Die GUI zeigt ihn ausdrücklich an. Der strenge
+Erfolgsabschluss und die aktive Recovery bleiben dann gesperrt. Eine verkürzte
+Ereignisdatei wird ebenfalls als widersprüchlicher Nachweis behandelt.
 
-## Sichtbare Mainboard-Erfolgsmeldung
+Nach einem bereits protokollierten Abschluss-Timeout kann die vorhandene
+Status-Klassifizierung verspätete Board-Ereignisse weiter aufnehmen. Das ist
+rein lesende Beobachtung mit Statuspersistenz: kein Detach, kein Dienststart,
+kein erneuter Flashstart und keine Lockfreigabe. Ein späterer Board-Erfolg ist
+sichtbar, ersetzt aber keinen fehlenden Nachweis für den LTE-Abschluss.
 
-Eine zum Run gehörende, im Hook auf die erwartete SSID geprüfte C36E-5-Meldung
-setzt `board_success_reported` dauerhaft im Laufstatus. Der dabei beobachtete
-Board-Step steht separat in `board_success_report_step`. Die Meldung überlebt
-weitere C36E-Ereignisse, Recovery und die Klassifizierung eines verlorenen Runners.
-Der strengere bestehende Erfolgsabschluss bleibt in `board_success_confirmed`
-und `cleanup_confirmed` nachvollziehbar.
+Board-Meldung, bisherige strenge Erfolgsgrenze, laufende Zielversion und Cleanup
+bleiben eigene Felder: `board_success_reported`, `board_success_confirmed`,
+`target_version_confirmed`, `cleanup_confirmed`.
 
-Die Windows-Anzeige erhält die Mainboard-Erfolgsmeldung bei ausstehendem
-LTE-Abschluss und nennt bei Recovery ausdrücklich die erforderliche
-Kommunikationswiederherstellung. Laufende Zielversion und LTE-Cleanup werden
-als eigene Zeilen angezeigt. Die laufende Zielversion bleibt ohne tatsächlichen
-Versionsnachweis unbestätigt. `target_version_confirmed` wird durch eine
-Erfolgsmeldung oder 100 Prozent Transfer nicht automatisch gesetzt.
+## Laufende Firmwareversion
 
-Die tatsächliche Versionsabfrage/Displaybestätigung und die daran gebundene
-aktive Kommunikations-Recovery mit gegebenenfalls freigegebenem DTU-Neustart
-stehen als gesonderter Teil der Issue-Ergänzung weiter aus. Die aktuelle
-Neustartaktion bleibt bei aktivem oder verwaistem OTA-Lauf gesperrt.
+Der Lab-Kandidat beobachtet nach dem Board-Abschluss eine **neue** Ausführung
+des vorhandenen C544-Handlers. Er übernimmt dessen bereits dekodierten
+26-Byte-Identifikationsblock. Die Auswertung prüft SSID, Softwarecode und interne
+Version gegen das unveränderliche Paket. Der Nachweis liegt im Verzeichnis des
+konkreten Runs und ist an die Boot-ID gebunden. Ein RAM-/Dateicache, 100 Prozent
+Transfer oder C36E 5 allein bestätigen die Version nicht.
+
+Die Beobachtung wartet höchstens 45 Sekunden; auf einen eigenen GDB-Interrupt
+folgt eine zusätzliche kurze Exit-Prüfung. Bei unsicherem Detach bleiben Daten
+und Lock erhalten. Ein gestarteter Probe-Debugger wird mit eigener PID und Logs
+festgehalten. Dieser Pfad muss insbesondere auf beiden Symboltabellen und bei
+fehlendem C544-Empfang noch im QEMU-Lab geprüft werden.
+
+Ohne automatischen Nachweis bleibt der Hinweis auf die Displaykontrolle stehen.
+Unter Erweitert kann der Benutzer die **aktuell abgelesene** Zielversion explizit
+bestätigen. Der DTU-seitige Befehl akzeptiert ausschließlich die Paket-Zielversion
+für den passenden, bereits abgeschlossenen Board-Lauf und dieselbe Boot-ID.
+Quelle `display` ist von Quelle `C544` unterscheidbar. Nach einem Neustart zählt
+der vorherige Versionsnachweis nicht mehr.
+
+## Kontrollierte Kommunikations-Recovery
+
+Der Lab-Kandidat erfordert eine runbezogene C36E-5-Historie ohne Widerspruch,
+aktuellen Board-Step 12 und passende Transferdaten. OTA_INFO kann den Startoffset
+des letzten Blocks behalten: höchstens der letzte 168-Byte-Block darf dadurch
+rechnerisch fehlen; eine teilweise Übertragung erfüllt die Bedingungen nicht.
+C36E 5 und Step 12 sind dabei zusätzliche zwingende Nachweise, kein Prozentwert.
+
+Der Supervisor prüft eigenen Debugger, Skriptzuordnung und Tracer, sichert die
+Diagnose, schreibt eine Detach-Anforderung und signalisiert ausschließlich diesen
+Debugger mit SIGINT. Das GDB-Skript darf nach erkanntem Board-Erfolg detachieren.
+Es gibt keinen neuen SIGKILL-/Dienstabbruch- oder automatischen Reboot-Fallback.
+Nach bestätigtem Detach werden Watchdogs und eine optionale Cloud-Sperre
+zurückgesetzt. Eine fehlende Bestätigung führt weiterhin zu Recovery mit Lock,
+Firmware-Staging und Diagnose. Diese Behandlung ersetzt nicht die bisherige
+strenge Erfolgsgrenze; Ergebnis `recovery-completed` / Phase
+`communication-restored` wird getrennt angezeigt.
+
+Für diesen Recovery-Abschluss wird eine zum PHNIX-Prozess gehörende etablierte
+TCP-Verbindung auf MQTT-Port 1883 verlangt. Das ist ein Transportnachweis, keine
+zusätzliche Cloud-Authentifizierungsprüfung. Bei einem regulären erfolgreichen
+Update wurde die neue optionale Versionsbeobachtung nicht zur Pflicht gemacht;
+die bestehenden Erfolgsbedingungen bleiben maßgeblich.
+
+## Manueller LTE-Neustart
+
+Der bestehende Button bleibt unter Erweitert neben dem PHNIX-Dienstneustart.
+Ein inaktives Modem kann weiterhin über den bereits vorhandenen Idle-Pfad neu
+starten. Aktive und unklare Läufe bleiben grundsätzlich gesperrt.
+
+Der neue aktive Pfad ist vorerst ausschließlich für ein tatsächlich laufendes
+QEMU-Lab vorgesehen: Lab-Marker **und** passende QEMU-Prozesskommandozeile sind
+nötig. Die GUI benötigt zusätzlich mindestens 2700 Sekunden Gesamtupdatedauer
+auf Basis der im selben Boot beobachteten Uptime, bestätigte Zielversion,
+Board-Erfolg und Step 12 ohne C36E-Widerspruch sowie ausstehenden LTE-Abschluss.
+
+Unmittelbar vor dem Reboot reserviert der Host auf der ausgewählten DTU den
+Neustart gegen neue Runnerstarts. Der DTU-Supervisor prüft Paket-/Helfer-/Runner-
+und Servicehash, Run-Lock, aktuelle Boot-ID, frischen Step 12, festgefahrenen
+eigenen Tracer und unveränderte Ereigniszähler erneut. Zeit allein gibt nichts
+frei. Promotion, Teilübertragung, neuer Status oder fremder Tracer sperren.
+
+Nach dem Neustart werden die gepinnte ADB-Seriennummer, neue Boot-ID und genau ein
+ungetracter Dienst mit unverändertem Build geprüft. Danach ruft der Host nur
+`reboot-complete` für den **ursprünglichen** Run auf. Frische Zielversion,
+Watchdogs und MQTT müssen den Abschluss bestätigen. Bei fehlendem Nachweis bleibt
+der Run erhalten. Kein `prepare`, kein `start`, kein zweiter Flashvorgang.
+
+## Bedienung der zusätzlichen Abschlussbefehle
+
+Zusätzlich zu den vorhandenen CLI-Befehlen:
+
+```sh
+python3 updater/dtu_ota/cli.py --adb adb confirm-display --run-id RUN_ID --wire-version 0034
+python3 updater/dtu_ota/cli.py --adb adb recover-communication --run-id RUN_ID
+python3 updater/dtu_ota/cli.py --adb adb reboot-complete --run-id RUN_ID
+```
+
+Displaybestätigung erteilt keine pauschale Recovery-Freigabe. Die letzten beiden
+Eingriffe bleiben außerhalb des QEMU-Labs gesperrt. `reboot-complete` startet das
+Modem nicht neu, sondern prüft einen bereits autorisierten Neustart nach.
+Ein aktiver Reboot wird über den bestehenden GUI-Button angefordert; es gibt
+keinen ungeschützten neuen Reboot-CLI-Schalter.
+
+## Prüfungen und noch offene Lab-Abnahme
+
+Lokal wurden 321 Python-Tests unter WSL ausgeführt: 320 bestanden, einer
+übersprungen (optionaler Original-V1.0-ELF-Test ohne konfigurierte lokale
+Binärdatei). POSIX-Shellprüfung beider Payloads und Python-Kompilierung bestanden. Die ergänzten Shell-Fixtures führen beide getrennten
+Supervisorimplementierungen aus. Geprüft sind wiederholtes Polling, Konflikte,
+Statuspersistenz, verspätete Board-Ereignisse, frische/falsche/veraltete
+Versionsnachweise und verweigerte Recovery bei Teilübertragung/Promotion.
+
+Die 60-Sekunden-Grenze wird bei 59/60 Sekunden geprüft, die 900-Sekunden-Grenze
+vor und bei Ablauf, die 2700-Sekunden-Grenze in der GUI-Logik **und im tatsächlichen
+DTU-Shell-Guard** bei 2699/2700 Sekunden. Der Shell-Guard verwendet dabei isolierte
+Prozess-/Ereignis-Fixtures; es findet kein echter Reboot statt. Gepinnte ADB-
+Auswahl, Reconnect mit neuer Boot-ID und Abschluss desselben Runs sind mit
+Transport-Fixtures geprüft. Die echte Windows-Oberfläche wurde mit Offscreen-Qt
+initialisiert und ihre Buttonfreigaben geprüft.
+
+Folgende dynamischen Szenarien bleiben für **V1.0 und V1.2** offen:
+
+| Szenario | Noch erforderlicher Nachweis im QEMU-Lab |
+| --- | --- |
+| Regulärer Erfolg / Same-Version | Originaldienst bis zum verifizierten Abschluss, keine falsch-negativen Cleanup-Ergebnisse |
+| Teiltransfer und Resume / Dienstabsturz | Originale Recovery-Sequenz und korrekter persistierter Fortschritt |
+| USB-/ADB-Verlust | Weiterlauf ohne Host und korrekter Wiederanschluss |
+| GDB-Stop nach C36E 5 / Step 12 | SIGINT, tatsächlicher Detach und verifizierte Kommunikation |
+| Detach-Fehler | Lock, HTTP-Staging und Diagnose bleiben erhalten; kein Prozessabbruch |
+| 100-%-Abschluss-Timeout / verspätete Meldungen | Board-Erfolg sichtbar, kein voreiliger Gesamterfolg |
+| C36E 6 nach 5 | Historie bleibt, Konflikt sperrt Abschluss und Neustart |
+| Idle-Reboot / gesperrter aktiver Reboot | Ursprünglicher Schutz bleibt wirksam |
+| Berechtigt freigegebener aktiver Reboot | Neues Boot, frische C544-Version, Watchdogs, MQTT, Abschluss des alten Runs |
+| Windows-GUI am Lab | Zeitablauf, Sperren, Meldungen und tatsächlicher Reconnect |
+
+Für die Abnahme sind insbesondere die C544-Handlersymbole/Argumente, die
+SIGINT-Semantik des verwendeten Batch-GDB und die MQTT-PID-Zuordnung unter QEMU
+noch offen. Der QEMU-GDB-Stub hat nicht dieselbe Linux-TracerPid-Darstellung wie
+ein physischer gdbserver. Die bisherige strenge Tracerprüfung wurde deshalb
+nicht bloß für einen erfolgreichen Simulator-Test gelockert. Die Lab-Anbindung
+muss den jeweiligen Fehlerfall tatsächlich nachweisen können.
+
+Die bisherigen UART-/Yield-Adressen und Parser-Injection wurden nicht geändert.
+Keiner der neuen unvalidierten Recovery-Pfade ist für echte Hardware freigegeben.

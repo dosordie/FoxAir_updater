@@ -17,7 +17,7 @@ class CompletionTests(unittest.TestCase):
         for name in ("dtu_ota_supervisor.sh", "dtu_ota_supervisor_v10.sh"):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as temp:
                 source = (ROOT / "updater/dtu_ota/payload" / name).read_text()
-                function = "observe_completion() {" + source.split("observe_completion() {", 1)[1].split("\nrefresh_progress()", 1)[0]
+                function = "observe_board_events() {" + source.split("observe_board_events() {", 1)[1].split("\nrefresh_progress()", 1)[0]
                 script = f"""
 HOOK_STATUS='{temp}/hook'
 HOOK_RUNTIME='{temp}'
@@ -49,6 +49,7 @@ echo ok
             self.assertIn("ok", result.stdout)
 
     def test_short_finalization_wait_is_allowed(self):
-        for result in self.exercise(100, 100, 20):
-            self.assertEqual(result.returncode, 0, result.stderr)
+        for elapsed in (20, 899):
+            for result in self.exercise(100, 100, elapsed):
+                self.assertEqual(result.returncode, 0, result.stderr)
 

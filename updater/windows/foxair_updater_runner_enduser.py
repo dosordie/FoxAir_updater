@@ -672,6 +672,10 @@ class MainWindow(user_gui.MainWindow):
                     "Gleiche Firmware sicher erkannt; kein Firmwareupdate erforderlich.",
                 )
             elif result_type == "recovery-completed":
+                if phase == "communication-restored":
+                    self._set_step("runner-recovery-user", "ok", "LTE-Kommunikation nach dem Mainboard-Update wiederhergestellt.")
+                    self._set_step("runner-terminal-user", "ok", "Mainboard-Erfolg und LTE-Abschluss getrennt bestätigt; Versionsnachweis siehe Status.")
+                    return
                 # A confirmed restore is a successful terminal safety outcome.
                 # Upgrade the earlier transient recovery warning to green as
                 # well as the terminal row.

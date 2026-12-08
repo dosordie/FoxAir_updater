@@ -159,7 +159,30 @@ cleanup_original_state() {
     rm -f "$HELPER_PID" "$GDB_PID" "$GDBSERVER_PID" "$RUN_ACTIVE" "$SAFE_TO_CLEAN" "$TRANSFER_STARTED" "$INJECTION_STARTED" "$ORIGINAL_SERVICE_OWNS"
 }
 
+cleanup_detached_session() {
+    # The debugger has already detached and exited. Never terminate it or the
+    # service as a fallback; let the supervisor retain recovery on uncertainty.
+    PID=$(service_pid)
+    test -n "$PID" && test "$(awk '/^TracerPid:/ {print $2}' "/proc/$PID/status")" = 0 || return 1
+    if test -r "$GDBSERVER_PID"; then
+        server=$(cat "$GDBSERVER_PID")
+        waited=0
+        while kill -0 "$server" 2>/dev/null && test "$waited" -lt 10; do
+            sleep 1
+            waited=$((waited + 1))
+        done
+        kill -0 "$server" 2>/dev/null && return 1
+    fi
+    resume_watchdogs
+    remove_cloud_guard
+    rm -f "$HELPER_PID" "$GDB_PID" "$GDBSERVER_PID" "$RUN_ACTIVE" "$SAFE_TO_CLEAN" "$TRANSFER_STARTED" "$INJECTION_STARTED" "$ORIGINAL_SERVICE_OWNS"
+}
+
 cleanup() {
+    if test "${COOPERATIVE_DETACHED:-0}" = 1; then
+        cleanup_detached_session
+        return
+    fi
     if test -f "$RUN_ACTIVE" && ! test -f "$SAFE_TO_CLEAN"; then
         PID=$(service_pid || true)
         if test -f "$ORIGINAL_SERVICE_OWNS"; then
@@ -812,10 +835,14 @@ target remote 127.0.0.1:12345
 set \$launcher_armed = 1
 set \$local_ota_active = 0
 set \$terminal_pending = 0
+set \$board_success_seen = 0
 set \$resume_mode = $RESUME_MODE
 
 $START_TO_FIRST_C36E
 printf "PHNIX first-c36e pc=0x%x ssid=0x%x status=%u\n", \$pc, *(unsigned char *)(\$r0+1), *(unsigned char *)(\$r0+3)
+if *(unsigned char *)\$r0 == 0 && *(unsigned char *)(\$r0+1) == 0x63 && *(unsigned char *)(\$r0+3) == 5
+  set \$board_success_seen = 1
+end
 if \$pc == 0x1ba04 && *(unsigned char *)(\$r0+1) == 0x63
   eval "shell echo '%u %u' >> $STATUS.c36e", *(unsigned char *)(\$r0+3), *(unsigned char *)0x98a94
 end
@@ -867,11 +894,22 @@ break *0x1d748
 while \$local_ota_active == 1
   set \$ota_event_handled = 0
   continue
+  if \$board_success_seen == 1
+    source $STATE_DIR/detach-request.gdb
+    if \$detach_requested == 1
+      detach
+      shell touch $SAFE_TO_CLEAN $STATE_DIR/communication-detached
+      quit
+    end
+  end
   printf "PHNIX ota-event pc=0x%x step=%u pending=%u\n", \$pc, *(unsigned char *)0x98a94, \$terminal_pending
   shell echo event >> $STATUS.gdb-events
   if \$pc == 0x1ba04
     set \$ota_event_handled = 1
     printf "PHNIX later-c36e status=%u\n", *(unsigned char *)(\$r0+3)
+    if *(unsigned char *)\$r0 == 0 && *(unsigned char *)(\$r0+1) == 0x63 && *(unsigned char *)(\$r0+3) == 5
+      set \$board_success_seen = 1
+    end
     if *(unsigned char *)(\$r0+1) == 0x63
       eval "shell echo '%u %u' >> $STATUS.c36e", *(unsigned char *)(\$r0+3), *(unsigned char *)0x98a94
     end
@@ -964,7 +1002,7 @@ run_hook() {
     fi
     mkdir -p "$STATE_DIR"
     backup_persistent_state
-    rm -f "$SAFE_TO_CLEAN" "$TRANSFER_STARTED" "$INJECTION_STARTED" "$ORIGINAL_SERVICE_OWNS"
+    rm -f "$STATE_DIR/communication-detached" "$SAFE_TO_CLEAN" "$TRANSFER_STARTED" "$INJECTION_STARTED" "$ORIGINAL_SERVICE_OWNS"
     touch "$RUN_ACTIVE"
     echo $$ > "$HELPER_PID"
     trap cleanup EXIT INT TERM
@@ -975,6 +1013,7 @@ run_hook() {
         iptables -I INPUT -i rmnet_data0 -p tcp --sport 1883 -j DROP
     fi
     while read -r wd; do kill -STOP "$wd" 2>/dev/null || true; done < "$WATCHDOG_PIDS"
+    printf 'set $detach_requested = 0\n' > "$STATE_DIR/detach-request.gdb"
     make_gdb_script
     printf '{"phase":"attaching","terminal":false}\n' > "$STATUS"
     start_debug_server "$STATE_DIR/gdbserver.log"
@@ -983,6 +1022,7 @@ run_hook() {
     echo $! > "$GDB_PID"
     GDB_RC=0
     wait "$(cat "$GDB_PID")" || GDB_RC=$?
+    if test "$GDB_RC" = 0 && test -f "$STATE_DIR/communication-detached"; then COOPERATIVE_DETACHED=1; return 0; fi
     if ! grep -q '"terminal":true' "$STATUS" 2>/dev/null; then
         printf '{"phase":"debugger-ended-before-terminal","terminal":false,"recovery_required":true,"gdb_exit_code":%s}\n' "$GDB_RC" > "$STATUS"
         fail "runtime debugger ended before a terminal OTA state (gdb exit $GDB_RC)"
@@ -1006,6 +1046,7 @@ resume_hook() {
     watchdog_pids > "$WATCHDOG_PIDS"
     while read -r wd; do kill -STOP "$wd" 2>/dev/null || true; done < "$WATCHDOG_PIDS"
     RESUME_MODE=1
+    printf 'set $detach_requested = 0\n' > "$STATE_DIR/detach-request.gdb"
     make_gdb_script
     printf '{"phase":"resume-attaching","terminal":false}\n' > "$STATUS"
     start_debug_server "$STATE_DIR/gdbserver-resume.log"
@@ -1014,8 +1055,68 @@ resume_hook() {
     echo $! > "$GDB_PID"
     GDB_RC=0
     wait "$(cat "$GDB_PID")" || GDB_RC=$?
+    if test "$GDB_RC" = 0 && test -f "$STATE_DIR/communication-detached"; then COOPERATIVE_DETACHED=1; return 0; fi
     grep -q '"terminal":true' "$STATUS" 2>/dev/null || fail "resume debugger ended before a terminal OTA state (gdb exit $GDB_RC)"
     test "$GDB_RC" = 0 || fail "resume debugger failed after terminal OTA state (gdb exit $GDB_RC)"
+}
+
+
+version_probe_hook() {
+    # Not released for physical DTUs before dynamic detach validation.
+    test -f /data/phnixIot4G.tls-lab || return 1
+    probe_service=$(service_pid)
+    probe_command=$(tr '\000' ' ' < "/proc/$probe_service/cmdline")
+    case "$probe_command" in *qemu-arm*phnixIot4G.tls-lab*) ;; *) return 1 ;; esac
+    # Observe a NEW handler invocation. Do not read cached otaDeviceInfo fields.
+    verify
+    mkdir -p "$STATE_DIR"
+    output=$STATUS.c544
+    rm -f "$output"
+    script=$STATUS.gdb
+    GDBSERVER_PID=$STATUS.gdbserver.pid
+    start_debug_server "$STATUS.gdbserver.log"
+    sleep 1
+    symbol_command="file $SERVICE"
+    test ! -f /data/phnixIot4G.tls-lab || symbol_command=
+    cat > "$script" <<EOF
+set architecture arm
+set pagination off
+set confirm off
+handle SIGILL nostop noprint pass
+handle SIGINT stop noprint nopass
+$symbol_command
+target remote 127.0.0.1:12345
+set \$version_site = (unsigned int)&board_softcode_ver_handle
+hbreak *\$version_site
+continue
+if \$pc == \$version_site && \$r1 >= 26 && *(unsigned char *)\$r0 == 0 && *(unsigned char *)(\$r0+1) == 0x63
+  dump binary memory $output \$r0 \$r0+26
+end
+detach
+quit
+EOF
+    "$GDB_BIN" -q -batch -x "$script" > "$STATUS.gdb.log" 2>&1 &
+    probe_pid=$!
+    printf '%s\n' "$probe_pid" > "$STATUS.gdb.pid"
+    elapsed=0
+    while kill -0 "$probe_pid" 2>/dev/null && test "$elapsed" -lt 45; do
+        sleep 1
+        elapsed=$((elapsed + 1))
+    done
+    if kill -0 "$probe_pid" 2>/dev/null; then
+        # Interrupt only the debugger we just created. Its script then detaches.
+        kill -INT "$probe_pid" 2>/dev/null || return 1
+        elapsed=0
+        while kill -0 "$probe_pid" 2>/dev/null && test "$elapsed" -lt 5; do
+            sleep 1
+            elapsed=$((elapsed + 1))
+        done
+        kill -0 "$probe_pid" 2>/dev/null && return 1
+    fi
+    wait "$probe_pid" || return 1
+    PID=$(service_pid)
+    test "$(awk '/^TracerPid:/ {print $2}' "/proc/$PID/status")" = 0 || return 1
+    test -f "$output" && test "$(wc -c < "$output")" = 26
 }
 
 hold_hook() {
@@ -1057,6 +1158,7 @@ done
 
 case "$ACTION" in
     verify) verify ;;
+    version-probe) version_probe_hook ;;
     attach-test) attach_test ;;
     breakpoint-test) breakpoint_test ;;
     cancel-breakpoint-test) cancel_breakpoint_test ;;

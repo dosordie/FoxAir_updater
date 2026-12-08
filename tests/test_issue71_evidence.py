@@ -1,0 +1,261 @@
+"""Run both shell implementations against isolated evidence fixtures."""
+import os
+import json
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from updater.common.ota_completion_display import active_reboot_allowed, completion_display
+
+PAYLOAD = Path(__file__).resolve().parents[1] / "updater/dtu_ota/payload"
+SUPERVISORS = [PAYLOAD / n for n in ("dtu_ota_supervisor.sh", "dtu_ota_supervisor_v10.sh")]
+
+
+def function(source, name):
+    return name + "() {" + source.split(name + "() {", 1)[1].split("\n}\n", 1)[0] + "\n}\n"
+
+
+@unittest.skipUnless(shutil.which("sh") and os.name != "nt", "POSIX shell required")
+class EvidenceShellTests(unittest.TestCase):
+    def run_both(self, setup, body, names, fixtures=None):
+        outputs = []
+        for path in SUPERVISORS:
+            with self.subTest(version=path.name), tempfile.TemporaryDirectory() as temp:
+                for name, value in (fixtures or {}).items():
+                    (Path(temp) / name).write_bytes(value)
+                script = ("set -eu\nRUN_DIR=" + shlex.quote(temp)
+                          + '\nHOOK_STATUS="$RUN_DIR/hook"\nHOOK_RUNTIME="$RUN_DIR"\n'
+                          + setup + "\n"
+                          + "\n".join(function(path.read_text(), n) for n in (["observe_board_events"] if "observe_completion" in names else []) + names) + body)
+                result = subprocess.run(["sh", "-c", script], capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+                outputs.append(result.stdout)
+        return outputs
+
+    def test_event_priority_repeated_poll_and_sticky_conflict(self):
+        setup = """
+uptime_seconds() { echo 200; }
+log_event() { :; }
+read_process_u8() { echo 12; }
+OFFSET=100 LENGTH=100 MONO_LAST_OFFSET=100 TRANSFER_STARTED=true
+LAST_TRANSFER_UPTIME=100 LAST_GDB_UPTIME=100 LAST_OTA_UPTIME=100
+GDB_EVENT_COUNT=0 C36E_EVENT_COUNT=0 C36E_LAST_STATUS=0 C36E_INITIAL_STATUS=0
+C36E_DUPLICATE_COUNT=0 C36E_STATUS=1 C36E_SEEN=true C36E_CONFLICT=false
+BOARD_STEP=1 BOARD_OTA_STEP_ADDR=1 SERVICE_PID=$$
+FINALIZE_SINCE=100 TRACE_SINCE=0 TRACE_IDENTITY=''
+"""
+        body = """
+observe_completion
+test "$C36E_STATUS:$BOARD_STEP:$BOARD_SUCCESS_REPORTED" = 5:12:true
+for poll in 1 2 3; do
+    C36E_STATUS=1 BOARD_STEP=1
+    observe_completion
+    test "$C36E_STATUS:$BOARD_STEP" = 5:12
+done
+test "$(wc -l < "$RUN_DIR/c36e-events.log")" = 3
+printf '6 12\n' >> "$HOOK_STATUS.c36e"
+observe_completion
+test "$C36E_STATUS:$C36E_CONFLICT:$BOARD_SUCCESS_REPORTED" = 6:true:true
+printf '5 12\n' >> "$HOOK_STATUS.c36e"
+observe_completion
+test "$C36E_CONFLICT:$BOARD_SUCCESS_REPORTED" = true:true
+"""
+        self.run_both(setup, body, ["observe_completion"], {"hook.c36e": b"1 12\n3 3\n5 3\n"})
+
+    def test_c544_requires_fresh_boot_ssid_code_version_and_complete_payload(self):
+        setup = """
+boot_fingerprint() { echo this-boot; }
+json_string() { case "$1" in wire_version) echo 0034;; software_code) echo 82400644;; target_ssid) echo 0063;; esac; }
+"""
+        body = """
+version_evidence || true
+test "$TARGET_VERSION_CONFIRMED" = false
+echo this-boot > "$RUN_DIR/version-probe.boot"
+version_evidence
+test "$TARGET_VERSION_CONFIRMED:$TARGET_VERSION_SOURCE" = true:C544
+echo previous-boot > "$RUN_DIR/version-probe.boot"
+version_evidence || true
+test "$TARGET_VERSION_CONFIRMED" = false
+echo this-boot > "$RUN_DIR/version-probe.boot"
+printf '\\000\\144' | dd of="$RUN_DIR/version-probe.json.c544" bs=1 conv=notrunc 2>/dev/null
+version_evidence || true
+test "$TARGET_VERSION_CONFIRMED" = false
+printf '\\000\\143' | dd of="$RUN_DIR/version-probe.json.c544" bs=1 conv=notrunc 2>/dev/null
+printf '0033' | dd of="$RUN_DIR/version-probe.json.c544" bs=1 seek=22 conv=notrunc 2>/dev/null
+version_evidence || true
+test "$TARGET_VERSION_CONFIRMED" = false
+"""
+        frame = b"\x00\x63" + b"823003140000" + b"824006440034"
+        self.assertEqual(len(frame), 26)
+        self.run_both(setup, body, ["version_evidence"], {"version-probe.json.c544": frame})
+
+    def test_partial_transfer_conflict_or_promotion_blocks_recovery(self):
+        setup = """
+json_number() { echo 289806; }
+BOARD_SUCCESS_REPORTED=true BOARD_STEP=12 C36E_LAST_STATUS=5 C36E_CONFLICT=false
+C5A8_SENT=true OFFSET=289800 LENGTH=289806
+"""
+        body = """
+completion_board_ready
+OFFSET=140000; ! completion_board_ready
+OFFSET=289800 BOARD_STEP=3; ! completion_board_ready
+BOARD_STEP=12 C36E_CONFLICT=true; ! completion_board_ready
+C36E_CONFLICT=false C36E_LAST_STATUS=6; ! completion_board_ready
+C36E_LAST_STATUS=5 LENGTH=289805; ! completion_board_ready
+"""
+        self.run_both(setup, body, ["completion_board_ready"])
+
+    def test_sixty_second_tracing_boundary_attempts_only_cooperative_recovery(self):
+        setup = """
+uptime_seconds() { echo "$NOW"; }
+log_event() { :; }
+single_service_pid() { echo 999999; }
+read_process_u8() { echo 12; }
+version_evidence() { :; }
+request_cooperative_detach() { echo attempted; return 1; }
+guarded_result() { echo "guard:$3:$4"; exit 0; }
+awk() {
+  case "$*" in
+    */proc/999999/status*) echo 't 111';;
+    */proc/999999/stat*|*/proc/111/stat*) echo 9;;
+    *) command awk "$@";;
+  esac
+}
+OFFSET=100 LENGTH=100 MONO_LAST_OFFSET=100 TRANSFER_STARTED=true
+LAST_TRANSFER_UPTIME=100 LAST_GDB_UPTIME=100 LAST_OTA_UPTIME=100
+GDB_EVENT_COUNT=0 C36E_EVENT_COUNT=0 C36E_LAST_STATUS=0
+C36E_INITIAL_STATUS=0 C36E_STATUS=1 BOARD_STEP=1 SERVICE_PID=999999
+BOARD_OTA_STEP_ADDR=1 FINALIZE_SINCE=100 TRACE_SINCE=0 TRACE_IDENTITY=''
+"""
+        body = """
+NOW=100; observe_completion
+NOW=159; observe_completion
+echo before-sixty
+NOW=160; observe_completion
+exit 2
+"""
+        for out in self.run_both(setup, body, ["observe_completion"], {"gdbserver.pid": b"111\n"}):
+            self.assertIn("before-sixty\nattempted\nguard:97:debugger_tracing_stalled", out)
+
+    def test_remote_45_minute_gate_rechecks_live_tracer_events_and_board_evidence(self):
+        # A harmless local child supplies a real /proc/cmdline to the real
+        # shell guard. No modem or reboot command is involved in this fixture.
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)",
+                                  "gdbserver", "--attach", "127.0.0.1:12345", "999999"])
+        try:
+            setup = """
+completion_recovery_enabled() { return 0; }
+completion_control_identity() { return 0; }
+runner_identity() { return 1; }
+load_status_state() { :; }
+version_evidence() { TARGET_VERSION_CONFIRMED=$VERSION; }
+status_string() { case "$1" in recovery) echo required;; phase) echo recovery-required;; boot_id) echo boot-a;; esac; }
+status_number() { case "$1" in started_uptime) echo 100;; last_gdb_uptime) echo 200;; c36e_event_count|gdb_event_count) echo 1;; esac; }
+json_number() { echo 289806; }
+boot_fingerprint() { echo boot-a; }
+uptime_seconds() { echo "$NOW"; }
+read_process_u8() { echo 12; }
+save_completion_diagnostics() { return 0; }
+awk() {
+    case "$*" in */proc/999999/status*) echo 't TRACER';; *) command awk "$@";; esac
+}
+RUN_ID=test PID_FILE="$RUN_DIR/runner.pid" SERVICE_PID=999999 BOARD_OTA_STEP_ADDR=1
+BOARD_SUCCESS_REPORTED=true BOARD_STEP=12 C36E_LAST_STATUS=5 C36E_CONFLICT=false
+C5A8_SENT=true OFFSET=289800 LENGTH=289806 VERSION=true
+""".replace("TRACER", str(child.pid))
+            body = """
+set +e
+NOW=2799; (reboot_check_action); test "$?" = 110 || exit 1
+NOW=2800; (reboot_check_action); test "$?" = 0 || exit 2
+VERSION=false; (reboot_check_action); test "$?" = 110 || exit 3
+VERSION=true C36E_CONFLICT=true; (reboot_check_action); test "$?" = 110 || exit 4
+C36E_CONFLICT=false
+printf 'event\n' >> "$HOOK_STATUS.gdb-events"
+(reboot_check_action); test "$?" = 110 || exit 5
+exit 0
+"""
+            self.run_both(setup, body, ["completion_board_ready", "reboot_check_action"], {
+                "gdbserver.pid": str(child.pid).encode(), "runner.pid": b"0",
+                "hook.c36e": b"5 3\n", "hook.gdb-events": b"event\n",
+            })
+        finally:
+            child.terminate()
+            child.wait(timeout=5)
+
+    def test_persisted_status_round_trips_completion_evidence_for_both_versions(self):
+        globals_source = SUPERVISORS[0].read_text().split("TRANSFER_STARTED=false", 1)[1].split("load_status_state() {", 1)[0]
+        setup = "TRANSFER_STARTED=false" + globals_source + """
+SCHEMA=foxair-dtu-ota-run-v1 RUN_ID=test STATUS="$RUN_DIR/status.json"
+OFFSET=289800 LENGTH=289806 BOARD_STEP=12 C36E_STATUS=5 C36E_LAST_STATUS=5
+C36E_EVENT_COUNT=3 GDB_EVENT_COUNT=10 C36E_CONFLICT=true BOARD_SUCCESS_REPORTED=true
+STARTED_UPTIME=100 LAST_GDB_UPTIME=2800
+"""
+        body = """
+write_status running recovery-required false contradiction retained
+C36E_STATUS=1 C36E_CONFLICT=false OFFSET=0
+load_status_state
+test "$C36E_STATUS:$C36E_CONFLICT:$OFFSET:$GDB_EVENT_COUNT" = 5:true:289800:10
+cat "$STATUS"
+"""
+        names = ["json_escape", "status_string", "status_bool", "status_number", "write_status", "load_status_state"]
+        for out in self.run_both(setup, body, names):
+            record = json.loads(out)
+            self.assertTrue(record["board_success_reported"])
+            self.assertTrue(record["c36e_conflict"])
+            self.assertFalse(record["target_version_confirmed"])
+            self.assertEqual(record["started_uptime"], 100)
+            self.assertEqual(record["completion_recovery_scope"], "unvalidated")
+
+    def test_late_board_success_after_guard_is_read_only_and_keeps_recovery(self):
+        setup = """
+STATUS="$RUN_DIR/status.json" RUN_ID=test
+status_bool() { echo false; }
+status_string() { case "$1" in phase) echo recovery-required;; state) echo running;; esac; }
+load_status_state() { :; }
+boot_fingerprint() { echo boot-a; }
+runner_identity() { return 1; }
+single_service_pid() { echo $$; }
+uptime_seconds() { echo 1200; }
+read_process_u8() { echo 12; }
+log_event() { :; }
+must_write_status() { printf 'late:%s:%s:%s:%s\n' "$C36E_STATUS" "$BOARD_SUCCESS_REPORTED" "$BOARD_STEP" "$3"; }
+release_lock() { echo unsafe; exit 42; }
+request_cooperative_detach() { echo unsafe; exit 42; }
+BOOT_ID=boot-a C36E_EVENT_COUNT=1 C36E_CONFLICT=false C36E_STATUS=1 C36E_LAST_STATUS=1
+BOARD_STEP=1 BOARD_OTA_STEP_ADDR=1
+"""
+        for out in self.run_both(setup, "classify_action\n", ["observe_board_events", "classify_action"], {
+            "status.json": b'{"runner_pid":0}', "hook.c36e": b"1 12\n5 3\n",
+        }):
+            self.assertIn("late:5:true:12:false", out)
+            self.assertNotIn("unsafe", out)
+
+
+class RebootPresentationTests(unittest.TestCase):
+    def status(self):
+        return dict(run_id="test", terminal=False, recovery="required", phase="recovery-required",
+                    board_success_reported=True, c36e_last_status=5, c36e_conflict=False,
+                    board_ota_step=12, target_version_confirmed=True, length=289806,
+                    offset=289800, c5a8_sent=True, started_uptime=100, observed_uptime=2800,
+                    last_gdb_uptime=2740, completion_recovery_scope="qemu-experimental", boot_id="boot-a", observed_boot_id="boot-a")
+
+    def test_45_minutes_and_all_board_evidence_required(self):
+        status = self.status()
+        self.assertTrue(active_reboot_allowed(status))
+        for key, value in [("observed_uptime", 2799), ("target_version_confirmed", False),
+                           ("c36e_conflict", True), ("board_ota_step", 3), ("offset", 140000),
+                           ("last_gdb_uptime", 2741), ("c36e_last_status", 6),
+                           ("started_uptime", None), ("c5a8_sent", False)]:
+            with self.subTest(key=key):
+                self.assertFalse(active_reboot_allowed({**status, key: value}))
+        self.assertFalse(active_reboot_allowed({**status, "observed_boot_id": "boot-b"}))
+        self.assertFalse(active_reboot_allowed({**status, "completion_recovery_scope": "unvalidated"}))
+
+    def test_conflict_remains_visible_despite_prior_success(self):
+        display = completion_display({**self.status(), "c36e_conflict": True, "cleanup_confirmed": True})
+        self.assertIn("widerspricht", display["headline"])
+        self.assertIn("gesperrt", display["note"])

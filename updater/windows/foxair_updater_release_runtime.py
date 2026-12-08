@@ -78,6 +78,7 @@ class MainWindow(release.MainWindow):
         self._run_runner("runner-status", *args)
 
     def _render_runner_status(self, status: dict) -> None:
+        self._completion_action_status = dict(status)
         updated_at = status.get("updated_at")
         now = time.monotonic()
         if isinstance(updated_at, int):
@@ -94,8 +95,7 @@ class MainWindow(release.MainWindow):
             self._completion_run_id = run_id
             self._completion_evidence = {}
         evidence = getattr(self, "_completion_evidence", {})
-        for key in ("board_success_reported", "board_success_confirmed",
-                    "target_version_confirmed", "cleanup_confirmed"):
+        for key in ("board_success_reported", "board_success_confirmed"):
             if status.get(key) is True and run_id:
                 evidence[key] = True
         self._completion_evidence = evidence
@@ -118,6 +118,7 @@ class MainWindow(release.MainWindow):
             if run_id and getattr(self, "_completion_notice_run", None) != run_id:
                 self._completion_notice_run = run_id
                 self._log("[OK] " + message["headline"] + " " + message["note"])
+        self._buttons()
 
     def _schedule_terminal_auto_finalize(self, status: dict) -> None:
         run_id = str(status.get("run_id") or "").strip()

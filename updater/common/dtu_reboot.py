@@ -1,4 +1,4 @@
-"""Explicit idle-only reboot of one selected DTU."""
+"""Explicit reboot of one selected DTU, with target-side OTA completion guards."""
 import re
 import subprocess
 import time
@@ -26,13 +26,28 @@ exit 76
 """
 
 
-def reboot_idle_dtu(executable, env, serial=None):
+def completion_reboot_script(run_id):
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,96}", run_id):
+        raise ValueError("invalid OTA run ID")
+    # This executes AFTER acquiring the same reservation used by the idle path.
+    # The supervisor verifies its own package, boot, live process and events.
+    check = (
+        'SH=/system/bin/sh; test -x "$SH" || SH=/bin/sh\n'
+        f'"$SH" /data/foxair_ota_runner/runs/{run_id}/payload/dtu_ota_supervisor.sh '
+        f'reboot-check {run_id} || exit 72'
+    )
+    start = REBOOT_IDLE.index('test ! -e /data/foxair_ota_runner/active.lock')
+    end = REBOOT_IDLE.index('command -v reboot')
+    return REBOOT_IDLE[:start] + check + "\n" + REBOOT_IDLE[end:]
+
+
+def reboot_idle_dtu(executable, env, serial=None, *, run_id=None):
     transport = AdbClient(executable, env=env)
 
-    def call(client, *args):
+    def call(client, *args, timeout=8):
         return subprocess.run(
             [*client.base, *args], env=client.env, capture_output=True,
-            text=True, timeout=8, creationflags=client._creationflags(),
+            text=True, timeout=timeout, creationflags=client._creationflags(),
         )
 
     devices = call(transport, "devices")
@@ -51,7 +66,8 @@ def reboot_idle_dtu(executable, env, serial=None):
         raise RuntimeError("Boot-ID des LTE-Modems konnte nicht gelesen werden.")
 
     try:
-        request = call(client, "shell", REBOOT_IDLE)
+        script = completion_reboot_script(run_id) if run_id else REBOOT_IDLE
+        request = call(client, "shell", script, timeout=30 if run_id else 8)
     except subprocess.TimeoutExpired as error:
         output = error.stdout or b""
         requested = b"FOXAIR_REBOOT_REQUESTED" in output if isinstance(output, bytes) else "FOXAIR_REBOOT_REQUESTED" in output
@@ -63,11 +79,15 @@ def reboot_idle_dtu(executable, env, serial=None):
         raise RuntimeError("Neustartanforderung konnte nicht bestätigt werden.")
 
     deadline = time.monotonic() + 120
+    observed_boot = None
     while time.monotonic() < deadline:
         time.sleep(2)
         try:
             boot = call(client, "shell", BOOT_ID).stdout.strip()
             if valid_boot_id(boot) and boot != before:
+                if observed_boot is not None and boot != observed_boot:
+                    raise RuntimeError("Ein weiterer unerwarteter DTU-Neustart wurde erkannt; Abschluss bleibt ungeklärt.")
+                observed_boot = boot
                 status = call(client, "shell", """
 pids=$(pidof phnixIot4G) || exit 1
 set -- $pids
@@ -77,7 +97,21 @@ awk '/^State:/ {s=$2} /^TracerPid:/ {t=$2} END {exit !(s ~ /^[RSDI]$/ && t == 0)
 """)
                 if status.returncode == 0:
                     firmware = call(client, "shell", "sha256sum /data/phnixIot4G | awk '{print $1}'")
+                    if firmware.returncode != 0 or firmware.stdout.strip().lower() != expected_profile.service_sha256:
+                        raise RuntimeError("PHNIX-Programmdatei nach dem Neustart stimmt nicht mit dem geprüften Build überein.")
                     if firmware.returncode == 0 and firmware.stdout.strip().lower() == expected_profile.service_sha256:
+                        if run_id:
+                            finish = call(client, "shell",
+                                'SH=/system/bin/sh; test -x "$SH" || SH=/bin/sh; '
+                                f'"$SH" /data/foxair_ota_runner/runs/{run_id}/payload/dtu_ota_supervisor.sh '
+                                f'reboot-complete {run_id}', timeout=65)
+                            if finish.returncode != 0:
+                                raise RuntimeError(
+                                    "Neue Boot-ID und PHNIX-Dienst bestätigt. Frische Mainboard-Version "
+                                    "oder Kommunikation noch nicht bestätigt; ursprünglicher Lauf und Daten bleiben erhalten. "
+                                    "Kein neues Update starten; Diagnose und Display prüfen."
+                                )
+                            return "LTE-Modem neu gestartet; Mainboard-Version und Kommunikation bestätigt. Ursprünglicher Updatevorgang abgeschlossen."
                         return "LTE-Modem neu gestartet. ADB und PHNIX-Dienst sind wieder erreichbar."
         except subprocess.TimeoutExpired:
             continue

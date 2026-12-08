@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QInputDialog,
     QMessageBox,
     QPushButton,
 )
@@ -21,6 +22,8 @@ import foxair_updater_operator_display as operator
 import foxair_updater_traffic as traffic
 from updater.common.adb_transport import AdbClient
 from updater.common.dtu_reboot import reboot_idle_dtu
+from updater.common.ota_completion_display import active_reboot_allowed
+from updater.dtu_ota.client import DtuOtaClient
 from updater.common.phnix_modem_info import PhnixModemInfo
 from updater.common.phnix_service_restart import restart_phnix_iot_service
 
@@ -40,6 +43,9 @@ class MainWindow(traffic.MainWindow):
         self._restart_signals.done.connect(self._restart_finished)
         self._modem_reboot_signals = RestartSignals()
         self._modem_reboot_signals.done.connect(self._modem_reboot_finished)
+        self._completion_action_status = {}
+        self._completion_signals = RestartSignals()
+        self._completion_signals.done.connect(self._completion_finished)
         super().__init__()
         self._update_window_title()
 
@@ -229,14 +235,69 @@ class MainWindow(traffic.MainWindow):
         row = QHBoxLayout()
         row.addWidget(self.phnix_restart_btn)
         self.modem_reboot_btn = QPushButton("LTE-Modem neu starten")
+        self.modem_reboot_btn.setToolTip("Im Update nur nach 45 Minuten mit bestaetigtem Mainboard-Abschluss und Versionsnachweis. Neue Recovery derzeit ausschliesslich im QEMU-Lab freigegeben.")
         self.modem_reboot_btn.clicked.connect(self._reboot_modem)
         row.addWidget(self.modem_reboot_btn)
         layout.insertLayout(insert_at, row)
+        recovery_row = QHBoxLayout()
+        self.board_version_confirm_btn = QPushButton("Zielversion am Display bestätigen")
+        self.board_version_confirm_btn.clicked.connect(self._confirm_board_version)
+        recovery_row.addWidget(self.board_version_confirm_btn)
+        self.communication_recover_btn = QPushButton("Kommunikation kontrolliert wiederherstellen")
+        self.communication_recover_btn.clicked.connect(lambda: self._completion_action("recover-communication"))
+        recovery_row.addWidget(self.communication_recover_btn)
+        layout.insertLayout(insert_at + 1, recovery_row)
         return widget
 
-    def _reboot_modem(self):
-        if self.busy or getattr(self, "_runner_active", False):
+    def _confirm_board_version(self):
+        if self.busy or not self._completion_action_status.get("board_success_reported"):
             return
+        version, accepted = QInputDialog.getText(
+            self, "Laufende Mainboard-Version", "Aktuell am Mainboard-Display abgelesene Version als vier Ziffern (V3.4 = 0034):"
+        )
+        if accepted:
+            self._completion_action("confirm-display", version.strip())
+
+    def _completion_action(self, action, version=None):
+        if self.busy:
+            return
+        run_id = self._completion_action_status.get("run_id")
+        adb_path = self._require_adb()
+        if not run_id or not adb_path:
+            return
+        env = self._process_env()
+        self.busy = True
+        self._buttons()
+
+        def work():
+            try:
+                client = DtuOtaClient(AdbClient(adb_path, env=env))
+                value = client.completion_action(action, run_id, version)
+                self._completion_signals.done.emit(True, json.dumps(value))
+            except Exception as error:
+                self._completion_signals.done.emit(False, str(error))
+        threading.Thread(target=work, daemon=True, name="ota-completion").start()
+
+    def _completion_finished(self, success, message):
+        self.busy = False
+        if success:
+            self._render_runner_status(json.loads(message))
+        else:
+            QMessageBox.warning(self, "Update-Abschluss bleibt gesichert", message)
+        self._buttons()
+
+    def _reboot_run_active(self):
+        status = self._completion_action_status
+        return getattr(self, "_runner_active", False) or (
+            bool(status.get("run_id")) and status.get("terminal") is False
+            and status.get("state") != "prepared"
+        )
+    def _reboot_modem(self):
+        status = self._completion_action_status
+        active = self._reboot_run_active()
+        if self.busy or (active and not active_reboot_allowed(status)):
+            return
+        run_id = status.get("run_id") if active else None
         adb_path = self._require_adb()
         if not adb_path:
             return
@@ -253,7 +314,7 @@ class MainWindow(traffic.MainWindow):
 
         def work():
             try:
-                message = reboot_idle_dtu(adb_path, env)
+                message = reboot_idle_dtu(adb_path, env, run_id=run_id)
             except Exception as error:
                 self._modem_reboot_signals.done.emit(False, str(error))
             else:
@@ -524,8 +585,19 @@ class MainWindow(traffic.MainWindow):
             self.phnix_restart_btn.setEnabled(not self.busy and self._adb_ready())
         if hasattr(self, "modem_reboot_btn"):
             self.modem_reboot_btn.setEnabled(
-                not self.busy and self._adb_ready() and not getattr(self, "_runner_active", False)
+                not self.busy and self._adb_ready() and (
+                    not self._reboot_run_active()
+                    or active_reboot_allowed(self._completion_action_status)
+                )
             )
+        if hasattr(self, "board_version_confirm_btn"):
+            status = self._completion_action_status
+            allowed = (not self.busy and self._adb_ready()
+                       and status.get("board_success_reported") is True
+                       and status.get("recovery") == "required"
+                       and status.get("c36e_conflict") is False)
+            self.board_version_confirm_btn.setEnabled(allowed)
+            self.communication_recover_btn.setEnabled(allowed and status.get("completion_recovery_scope") == "qemu-experimental")
 
 
 def main():

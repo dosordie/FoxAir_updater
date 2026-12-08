@@ -17,7 +17,7 @@ class V10SupervisorDiagnosticsTests(unittest.TestCase):
     @staticmethod
     def _extract_c36e_function() -> str:
         source = SUPERVISOR.read_text(encoding="utf-8")
-        start = "observe_completion() {\n"
+        start = "observe_board_events() {\n"
         end = "\nrefresh_progress() {"
         assert source.count(start) == source.count(end) == 1
         return start + source.split(start, 1)[1].split(end, 1)[0]

@@ -58,6 +58,11 @@ def build_parser() -> argparse.ArgumentParser:
                 help="read status.json only; do not run the DTU-side lost-run classifier",
             )
     commands.add_parser("current", aliases=["active"])
+    for action in ("confirm-display", "recover-communication", "reboot-complete"):
+        item = commands.add_parser(action, help="Issue 71: geprüfter Abschluss des bestehenden Laufs; kein neuer Flashstart")
+        item.add_argument("--run-id", required=True)
+        if action == "confirm-display":
+            item.add_argument("--wire-version", required=True, help="aktuell am Mainboard-Display abgelesene Version, z.B. 0034")
     return parser
 
 
@@ -69,7 +74,9 @@ def main() -> int:
         env["ADB_SERVER_SOCKET"] = args.adb_server_socket
     client = DtuOtaClient(AdbClient(args.adb, args.serial, env=env))
     try:
-        if args.command == "identify":
+        if args.command in {"confirm-display", "recover-communication", "reboot-complete"}:
+            value = client.completion_action(args.command, args.run_id, getattr(args, "wire_version", None))
+        elif args.command == "identify":
             value = client.identify_build()
         elif args.command in {"prepare", "dry-run"}:
             value = client.prepare(

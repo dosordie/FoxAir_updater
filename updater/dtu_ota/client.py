@@ -204,7 +204,32 @@ class DtuOtaClient:
             for field, default in LEGACY_OPTIONAL_STATUS_DEFAULTS.items():
                 value.setdefault(field, default)
             value["legacy_status"] = True
+        if value.get("recovery") == "required" and value.get("terminal") is False:
+            try:
+                value["observed_uptime"] = int(self.adb.shell("cut -d. -f1 /proc/uptime"))
+                value["observed_boot_id"] = self.adb.shell("cat /proc/sys/kernel/random/boot_id")
+                if value["observed_boot_id"] != value.get("boot_id"):
+                    value["target_version_confirmed"] = False
+                    value["target_version_source"] = ""
+            except (ValueError, OSError, TransportError):
+                pass
         return value
+
+    def completion_action(self, action: str, run_id: str, wire_version: str | None = None):
+        if action not in {"confirm-display", "recover-communication", "reboot-check", "reboot-complete"}:
+            raise RunnerClientError("unknown completion action")
+        run_id = _run_id(run_id)
+        extra = ""
+        if action == "confirm-display":
+            if not wire_version or len(wire_version) != 4 or not wire_version.isascii() or not wire_version.isdigit():
+                raise RunnerClientError("wire version must contain exactly four ASCII digits")
+            extra = f" '{wire_version}'"
+        self.adb.shell(
+            f'SH=/system/bin/sh; test -x "$SH" || SH=/bin/sh; '
+            f'"$SH" \'{self._run_dir(run_id)}/payload/dtu_ota_supervisor.sh\' '
+            f"{action} '{run_id}'{extra}"
+        )
+        return self.status(run_id, reconcile=False)
 
     def log(self, run_id: str | None = None) -> str:
         run_id = _run_id(run_id or self.current_run_id())
