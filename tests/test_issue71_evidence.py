@@ -164,6 +164,37 @@ C36E_LAST_STATUS=5 LENGTH=289805; ! completion_board_ready
 """
         self.run_both(setup, body, ["completion_board_ready"])
 
+    def test_c544_symbol_resolution_is_offline_and_fails_closed(self):
+        for path in (PAYLOAD / "phnix_ota_runtime_hook", PAYLOAD / "phnix_ota_runtime_hook_v10"):
+            with self.subTest(hook=path.name):
+                resolver = function(path.read_text(), "resolve_c544_site")
+                setup = """
+GDB_BIN=mock_gdb SERVICE=/verified/original-elf
+mock_gdb() {
+    case "$*" in *"target remote"*) return 9;; esac
+    printf '%s\n' "$SYMBOL_OUTPUT"
+}
+"""
+                body = """
+SYMBOL_OUTPUT=FOXAIR_C544_SITE=0x1c1bc
+test "$(resolve_c544_site)" = 0x1c1bc
+SYMBOL_OUTPUT=FOXAIR_C544_SITE=0x1c1bd
+if resolve_c544_site; then exit 8; fi
+SYMBOL_OUTPUT='missing symbol'
+if resolve_c544_site; then exit 8; fi
+SYMBOL_OUTPUT='FOXAIR_C544_SITE=0x1c1bc
+FOXAIR_C544_SITE=0x1c1bc'
+if resolve_c544_site; then exit 8; fi
+"""
+                result = subprocess.run(["sh", "-c", "set -eu\n" + setup + resolver + body],
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+                source = path.read_text()
+                probe = function(source, "version_probe_hook")
+                self.assertLess(probe.index("resolve_c544_site"), probe.index("start_debug_server"))
+                self.assertIn("FOXAIR_C544_PROBE", probe)
+                self.assertIn("/data/foxair-lab-c544-observe", source)
+
     def test_step6_display_observation_does_not_authorize_recovery(self):
         setup = """
 json_number() { echo 292986; }

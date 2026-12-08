@@ -727,6 +727,41 @@ cancel_probe_resume_hook() {
 
 make_gdb_script() {
     RESUME_MODE=${RESUME_MODE:-0}
+    LAB_C544_INIT= LAB_C544_ARM= LAB_C544_HANDLE=
+    if test -f /data/phnixIot4G.tls-lab && test -f /data/foxair-lab-c544-observe; then
+        lab_cmd=$(tr '\000' ' ' < "/proc/$PID/cmdline" 2>/dev/null || true)
+        case "$lab_cmd" in
+            *qemu-arm*phnixIot4G.tls-lab*)
+                if LAB_C544_SITE=$(resolve_c544_site); then
+                    rm -f "$STATUS.lab-c544" "$STATUS.lab-c544.new"
+                    echo "PHNIX optional lab C544 observation site=$LAB_C544_SITE"
+                    LAB_C544_INIT=$(cat <<LABEOF
+set \$lab_c544_site = $LAB_C544_SITE
+set \$lab_c544_armed = 0
+LABEOF
+)
+                    LAB_C544_ARM=$(cat <<'LABEOF'
+  if $board_success_seen == 1 && $lab_c544_armed == 0
+    hbreak *$lab_c544_site
+    set $lab_c544_armed = 1
+  end
+LABEOF
+)
+                    LAB_C544_HANDLE=$(cat <<LABEOF
+  if \$lab_c544_armed == 1 && \$pc == \$lab_c544_site
+    set \$ota_event_handled = 1
+    if \$r1 == 26 && *(unsigned char *)\$r0 == 0 && *(unsigned char *)(\$r0+1) == 0x63
+      dump binary memory $STATUS.lab-c544.new \$r0 \$r0+26
+      shell mv $STATUS.lab-c544.new $STATUS.lab-c544
+      printf "PHNIX lab-c544 observed after C36E5\n"
+    end
+  end
+LABEOF
+)
+                fi
+                ;;
+        esac
+    fi
     if test "$RESUME_MODE" = 1; then
         SIGFPE_POLICY=pass
         test -f /data/phnixIot4G.tls-lab && SIGFPE_POLICY="nopass"
@@ -895,7 +930,9 @@ break *0x191c0
 break *0x19264
 break *0x1da3c
 break *0x1d748
+$LAB_C544_INIT
 while \$local_ota_active == 1
+$LAB_C544_ARM
   set \$ota_event_handled = 0
   continue
   if \$board_success_seen == 1
@@ -986,6 +1023,7 @@ while \$local_ota_active == 1
       quit
     end
   end
+$LAB_C544_HANDLE
   if \$ota_event_handled == 0
     shell echo '{"phase":"debugger-unexpected-stop","terminal":false,"recovery_required":true}' > $STATUS.new && mv $STATUS.new $STATUS
     shell kill -STOP $PID
@@ -1065,6 +1103,21 @@ resume_hook() {
 }
 
 
+resolve_c544_site() {
+    # Resolve from the already SHA256-verified original ELF, offline.
+    # Do not keep ELF symbols loaded in the remote QEMU session.
+    symbol_output=$("$GDB_BIN" -nx -q -batch \
+        -ex 'set architecture arm' -ex 'set auto-load off' \
+        -ex "file $SERVICE" \
+        -ex 'printf "FOXAIR_C544_SITE=0x%x\n", (unsigned int)&board_softcode_ver_handle' 2>&1) || return 1
+    site=$(printf '%s\n' "$symbol_output" | sed -n 's/^FOXAIR_C544_SITE=\(0x[0-9a-fA-F][0-9a-fA-F]*\)$/\1/p')
+    case "$site" in ''|*[!0-9a-fA-Fx]*) return 1 ;; esac
+    test "${#site}" -le 10 || return 1
+    test "$((site))" -ge 32768 && test "$((site % 4))" = 0 || return 1
+    test "$((site))" = "$((0x1c1bc))" || return 1
+    printf '%s\n' "$site"
+}
+
 version_probe_hook() {
     # Not released for physical DTUs before dynamic detach validation.
     test -f /data/phnixIot4G.tls-lab || return 1
@@ -1078,19 +1131,19 @@ version_probe_hook() {
     rm -f "$output"
     script=$STATUS.gdb
     GDBSERVER_PID=$STATUS.gdbserver.pid
+    version_site=$(resolve_c544_site) || { echo "C544 handler symbol could not be resolved from verified ELF" >&2; return 1; }
+    echo "PHNIX C544 handler resolved offline: $version_site"
     start_debug_server "$STATUS.gdbserver.log"
     sleep 1
-    symbol_command="file $SERVICE"
-    test ! -f /data/phnixIot4G.tls-lab || symbol_command=
     cat > "$script" <<EOF
 set architecture arm
 set pagination off
 set confirm off
 handle SIGILL nostop noprint pass
 handle SIGINT stop print nopass
-$symbol_command
+# FOXAIR_C544_PROBE
 target remote 127.0.0.1:12345
-set \$version_site = (unsigned int)&board_softcode_ver_handle
+set \$version_site = $version_site
 hbreak *\$version_site
 continue
 if \$pc == \$version_site && \$r1 >= 26 && *(unsigned char *)\$r0 == 0 && *(unsigned char *)(\$r0+1) == 0x63
@@ -1120,7 +1173,7 @@ EOF
     wait "$probe_pid" || return 1
     PID=$(service_pid)
     test "$(awk '/^TracerPid:/ {print $2}' "/proc/$PID/status")" = 0 || return 1
-    test -f "$output" && test "$(wc -c < "$output")" = 26
+    test -f "$output" && test "$(wc -c < "$output")" -eq 26
 }
 
 hold_hook() {

@@ -42,7 +42,8 @@ def run_with_lab_interrupt_bridge(text):
     # changing the PHNIX production hook or signalling a physical service.
     if not Path("/data/phnixIot4G.tls-lab").is_file() or "target remote 127.0.0.1:12345" not in text:
         return None
-    if "detach-request.gdb" not in text and "&board_softcode_ver_handle" not in text:
+    if ("detach-request.gdb" not in text and "&board_softcode_ver_handle" not in text
+            and "FOXAIR_C544_PROBE" not in text):
         return None
     candidates = [(int(p.name), qemu_identity(int(p.name))) for p in Path("/proc").glob("[0-9]*")]
     candidates = [(pid, identity) for pid, identity in candidates if identity is not None]
