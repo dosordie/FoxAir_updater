@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import sys
 import time
+import traceback
 from datetime import datetime
 from html import escape
 from pathlib import Path
@@ -58,6 +59,7 @@ class MainWindow(user_gui.MainWindow):
         self._recovery_wait_active = False
         self._manual_status_direct_attempt = False
         self._manual_status_reconnect_pending = False
+        self._located_status_run_id = None
         super().__init__()
         # The DTU itself refreshes OTA_INFO every two seconds. Poll at the same
         # cadence so the Windows fallback display does not lag several seconds
@@ -122,8 +124,49 @@ class MainWindow(user_gui.MainWindow):
             return False
         self._runner_autostart_after_prepare = False
         self._runner_prepared_manifest = None
+        self._located_status_run_id = run_id
         self._log(f"[DTU Runner] Gespeicherter Lauf gefunden: {run_id} – Status wird gelesen.")
         self._run_runner("runner-status", "status", "--run-id", run_id)
+        return True
+
+    def _adopt_located_status(self, code, output) -> bool:
+        """Apply a manually requested status directly, with visible diagnostics."""
+        expected = self._located_status_run_id
+        self._located_status_run_id = None
+        status = self._runner_json(output)
+        user_gui.runner.legacy.MainWindow._done(self, "handled-result", code, output)
+        if (code != 0 or not isinstance(status, dict)
+                or status.get("schema") != "foxair-dtu-ota-run-v1"
+                or status.get("run_id") != expected
+                or status.get("state") not in {"running", "prepared", "failed", "completed", "aborted"}
+                or type(status.get("terminal")) is not bool):
+            self._log("[DTU Runner] Gelesener Status konnte nicht sicher übernommen werden: " + str(output))
+            user_gui.QMessageBox.warning(self, "Update-Status nicht verfügbar",
+                "Der gespeicherte Update-Status konnte nicht sicher zugeordnet werden. "
+                "Ein laufendes Update wird dadurch nicht unterbrochen.")
+            return False
+        # Same lifecycle setup as the preflight adoption, but based on the
+        # validated status itself. No prepare or start is sent.
+        self._runner_run_id = expected
+        self._runner_active = status["state"] == "running" and not status["terminal"]
+        self._runner_terminal = status["terminal"]
+        self._runner_abort_allowed = False
+        self._runner_acknowledged = False
+        if self._runner_active:
+            self._flow_title = "Laufendes Firmwareupdate erkannt"
+            self._set_step("runner-reattach", "info", "Gespeicherter Update-Status wurde gelesen.")
+            self._runner_timer.start()
+        self._log(f"[DTU Runner] Status gelesen: {status.get('phase')} / {status.get('state')}")
+        try:
+            self._render_runner_status(status)
+        except Exception:
+            self._log("[Fehler] Statusanzeige konnte nicht aktualisiert werden:\\n" + traceback.format_exc())
+            user_gui.QMessageBox.warning(self, "Update-Status gelesen",
+                "Der Status wurde vom LTE-Modem gelesen, konnte aber nicht vollständig angezeigt werden. "
+                "Bitte das Protokoll sichern.")
+            self._buttons()
+            return False
+        self._log("[DTU Runner] Status in Anzeige übernommen.")
         return True
 
     @staticmethod
@@ -939,7 +982,6 @@ class MainWindow(user_gui.MainWindow):
         self._log("[DTU Runner] PHNIX-Debugstream für laufendes Firmwareupdate verbunden.")
 
     def _render_runner_status(self, status: dict) -> None:
-        self._ensure_attached_run_monitoring(status)
         # Store the terminal classification before the inherited renderer calls
         # _buttons(), so recovery-required runs never briefly enable Cleanup.
         self._runner_result_type = str(status.get("result_type") or "")
@@ -963,6 +1005,12 @@ class MainWindow(user_gui.MainWindow):
         offset = status.get("offset")
         length = status.get("length")
 
+        # The authoritative status must not depend on a working debug stream
+        # or on whether a firmware file was selected in this GUI session.
+        try:
+            self._ensure_attached_run_monitoring(status)
+        except Exception:
+            self._log("[Warnung] PHNIX-Debugstream/Update-Log nicht verfügbar:\\n" + traceback.format_exc())
         self._sync_runner_elapsed(status)
         self._sync_recovery_countdown(status)
         self._log_runner_id_once(run_id)
@@ -1086,6 +1134,10 @@ class MainWindow(user_gui.MainWindow):
         if op in self.QUIET_RUNNER_OPS and output:
             for line in str(output).splitlines():
                 self._write_automatic_log_only(line)
+
+        if op == "runner-status" and self._located_status_run_id is not None:
+            self._adopt_located_status(code, output)
+            return
 
         if op == "runner-prepare" and self._attach_existing_run_after_prepare(code, output):
             return

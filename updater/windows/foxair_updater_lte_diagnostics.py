@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 import foxair_updater_desktop as desktop
+import foxair_updater_gui as base
 from updater.common.adb_transport import AdbClient
 from updater.common.dtu_device_diagnostics import read_dtu_identity
 from updater.common.phnix_modem_info import PhnixModemInfo, format_seconds, read_phnix_modem_info

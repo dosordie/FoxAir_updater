@@ -3,6 +3,7 @@ import ast
 import json
 from pathlib import Path
 import re
+import traceback
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
@@ -15,11 +16,11 @@ CLASS = next(n for n in TREE.body if isinstance(n, ast.ClassDef) and n.name == "
 def bind_methods(harness):
     cleanup = Mock()
     scope = dict(
-        re=re, Path=Path, base=SimpleNamespace(APP_VERSION="test"),
-        user_gui=SimpleNamespace(runner=SimpleNamespace(legacy=SimpleNamespace(
+        re=re, Path=Path, traceback=traceback, base=SimpleNamespace(APP_VERSION="test"),
+        user_gui=SimpleNamespace(QMessageBox=SimpleNamespace(warning=Mock()), runner=SimpleNamespace(legacy=SimpleNamespace(
             MainWindow=SimpleNamespace(_done=cleanup)))),
     )
-    for name in ("_attach_existing_run_after_prepare", "_ensure_attached_run_monitoring", "_apply_located_run"):
+    for name in ("_attach_existing_run_after_prepare", "_ensure_attached_run_monitoring", "_apply_located_run", "_adopt_located_status"):
         method = next(n for n in CLASS.body if isinstance(n, ast.FunctionDef) and n.name == name)
         exec(compile(ast.Module(body=[method], type_ignores=[]), str(SOURCE), "exec"), scope)
         setattr(harness, name, scope[name].__get__(harness))
@@ -32,6 +33,7 @@ class ReattachTests(unittest.TestCase):
             _runner_json=json.loads, _runner_autostart_after_prepare=True,
             _runner_prepared_manifest=Path("old.json"), _runner_active=False,
             _runner_timer=Mock(), _set_step=Mock(), _log=Mock(), _buttons=Mock(),
+            _located_status_run_id=None, _render_runner_status=Mock(),
             _run_runner=Mock(), update_manifest=SimpleNamespace(text=lambda: ""),
             _start_automatic_logs=Mock(), _write_automatic_log_only=Mock(),
         )
@@ -99,3 +101,31 @@ class ReattachTests(unittest.TestCase):
             client.return_value.status.assert_not_called()
             client.return_value.prepare.assert_not_called()
             client.return_value.start.assert_not_called()
+
+
+    def test_direct_status_reply_adopts_lifecycle_and_calls_renderer(self):
+        self.gui._apply_located_run({"ok": True, "run_id": "run-123"})
+        status = dict(schema="foxair-dtu-ota-run-v1", run_id="run-123",
+                      state="running", terminal=False, phase="recovery-required")
+        self.assertTrue(self.gui._adopt_located_status(0, json.dumps(status)))
+        self.assertTrue(self.gui._runner_active)
+        self.assertEqual(self.gui._runner_run_id, "run-123")
+        self.gui._runner_timer.start.assert_called_once()
+        self.gui._render_runner_status.assert_called_once_with(status)
+        self.assertIsNone(self.gui._located_status_run_id)
+
+    def test_mismatched_response_does_not_attach(self):
+        self.gui._located_status_run_id = "run-123"
+        self.assertFalse(self.gui._adopt_located_status(0, json.dumps(dict(
+            schema="foxair-dtu-ota-run-v1", run_id="other",
+            state="running", terminal=False))))
+        self.gui._render_runner_status.assert_not_called()
+
+    def test_renderer_failure_is_logged_instead_of_silent_exit(self):
+        self.gui._located_status_run_id = "run-123"
+        self.gui._render_runner_status.side_effect = RuntimeError("test renderer")
+        status = dict(schema="foxair-dtu-ota-run-v1", run_id="run-123",
+                      state="running", terminal=False, phase="recovery-required")
+        self.assertFalse(self.gui._adopt_located_status(0, json.dumps(status)))
+        self.assertTrue(self.gui._runner_active)
+        self.assertTrue(any("test renderer" in str(call) for call in self.gui._log.call_args_list))

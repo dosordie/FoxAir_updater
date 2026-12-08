@@ -13,7 +13,7 @@ class ManualStatusAdbFallbackTests(unittest.TestCase):
         method = self.ui.split("def _reattach_ota", 1)[1].split(
             "def _runner_current_transport_error", 1
         )[0]
-        self.assertIn('self._run_runner("runner-current", "current")', method)
+        self.assertIn('self._run_runner("runner-locate", "current-id")', method)
         self.assertNotIn('"reconnect"', method)
 
     def test_reconnect_is_limited_to_adb_transport_errors(self):
@@ -31,7 +31,7 @@ class ManualStatusAdbFallbackTests(unittest.TestCase):
         )[0]
         self.assertIn('self._run("reconnect", [str(adb), "reconnect"])', done)
         self.assertIn('"\\tdevice" in line or " device " in line', done)
-        self.assertIn('self._run_runner("runner-current", "current")', done)
+        self.assertIn('self._run_runner("runner-locate", "current-id")', done)
         self.assertIn("self._manual_status_direct_attempt = False", done)
 
 
