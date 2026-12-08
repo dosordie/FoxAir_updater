@@ -2,6 +2,8 @@
 
 Ausgangsstand: Simulatorbranch `VM_OTA_Simulator`, Commit `5a54555`.
 Entwicklung: `work/issue-71-simulator-timing`. Kein Deployment auf die belegte VM.
+Nach ausdrücklicher Freigabe am 08.12.2026 auf der VM getestet; vorherige
+Benutzerdaten wurden vor dem Reset gesichert.
 
 ## Beobachtung und Hypothese
 
@@ -131,6 +133,37 @@ keine echte Flashprogrammierung.
 - Frisches C544 kann erst nach normalem Detach eintreffen. Das darf einen
   bestätigten Board-/Cleanup-Erfolg nicht nachträglich zum Fehler machen;
   `target_version_confirmed` bleibt dann separat unbestätigt.
+
+## Weiterer Resume-Befund: destruktiver system()-Shim
+
+Beim kombinierten V1.2-Crashtest bei 50 % startete der Runner den Originaldienst
+korrekt neu und das Boardmodell sendete C544 nach 80 s. Danach fehlte jedoch
+die tatsächliche Persistenz: OTA_INFO hatte Offset/Länge 0, während der
+Supervisor korrekt nur seinen letzten 50-%-Stand hielt. Keine Freigabe und
+kein vorgetäuschter Resume-Erfolg.
+
+Ursache im VM-Shim `qemu_system_shim.c`: Er entschied nur danach, ob der
+Dateiname im `system()`-Argument vorkommt. Damit führte sogar das in beiden
+Original-ELFs enthaltene **lesende** `du -h /data/phnixIot_device_OTA_INFO` zu
+O_TRUNC. Das wurde im Neustart-Syscalltrace ebenfalls beobachtet.
+
+Der Shim bildet jetzt ausschließlich die zwei tatsächlich gefundenen
+Mutationsbefehle ab: `rm -f /cache/phnixIot_device_OTA` und
+`true > /data/phnixIot_device_OTA_INFO`. Umgebende Leerzeichen/Zeilenenden sind
+erlaubt; Diagnosebefehle, ähnliche Dateinamen und GPIO-Noops verändern diese
+Dateien nicht. Das Original-ELF und der produktive Runner bleiben unverändert.
+
+Der native C-Regressionstest führt den unveränderten Dispatcher mit harmlosen
+Syscall-Recordern aus: alte VM-Fassung scheitert, korrigierte Fassung besteht.
+Auf der VM zusätzlich als ARM-Shared-Library ohne NEEDED-Abhängigkeiten gebaut.
+Fehlversuch und beide UART-Kontexte vor erneutem Reset gesichert unter
+`/home/lte/issue71-timing-before/v12-resume-shim-failure`.
+
+Die Wiederholung löst den Crash bereits bei 10 % aus, um dieselbe unbedingte
+Startdiagnose ohne weitere halbe Übertragung zu prüfen. Der Test archiviert
+jetzt die tatsächlichen OTA_INFO-Bytes **vor** dem Crash samt unabhängig
+berechneter CRC, Offset und Länge. Erst tatsächlicher erneuter Offsetfortschritt
+gilt als Resume; C544 oder eine neue PID allein reichen nicht.
 
 Der vorherige Benutzerlauf `20261208-143021-7500`, inklusive Payload,
 temporärer Display-Datei und regulärer Diagnose-/UART-Dateien, wurde vor dem

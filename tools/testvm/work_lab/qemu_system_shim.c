@@ -18,20 +18,21 @@ typedef unsigned int size_t;
 #define O_CREAT 64
 #define O_TRUNC 512
 
-static int contains(const char *text, const char *needle)
+static int command_is(const char *text, const char *expected)
 {
-    const char *start;
-    const char *scan;
-
-    if (!text || !needle || !*needle)
+    if (!text || !expected || !*expected)
         return 0;
-    for (start = text; *start; ++start) {
-        for (scan = needle; *scan && start[scan - needle] == *scan; ++scan)
-            ;
-        if (!*scan)
-            return 1;
+    while (*text == ' ' || *text == '\t' || *text == '\r' || *text == '\n')
+        ++text;
+    while (*expected && *text == *expected) {
+        ++text;
+        ++expected;
     }
-    return 0;
+    if (*expected)
+        return 0;
+    while (*text == ' ' || *text == '\t' || *text == '\r' || *text == '\n')
+        ++text;
+    return *text == 0;
 }
 
 static long arm_syscall1(long number, const char *arg0)
@@ -67,9 +68,12 @@ int system(const char *command)
 {
     if (!command)
         return 1;
-    if (contains(command, "/cache/phnixIot_device_OTA"))
+    /* Match only the two actual mutation commands found in BOTH original
+     * ELFs. In particular du -h OTA_INFO is read-only and must not truncate
+     * the persisted resume state when phnixIot4G starts again. */
+    if (command_is(command, "rm -f /cache/phnixIot_device_OTA"))
         (void)arm_syscall1(ARM_NR_UNLINK, "/cache/phnixIot_device_OTA");
-    if (contains(command, "/data/phnixIot_device_OTA_INFO"))
+    if (command_is(command, "true > /data/phnixIot_device_OTA_INFO"))
         truncate_ota_info();
     return 0;
 }
