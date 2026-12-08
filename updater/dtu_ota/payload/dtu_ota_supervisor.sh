@@ -99,8 +99,15 @@ C5A8_STALL_ELAPSED=0
 C36E_INITIAL_STATUS=0 C36E_LAST_STATUS=0 C36E_EVENT_COUNT=0 C36E_DUPLICATE_COUNT=0
 RECOVERY_ERROR=
 
+BOARD_SUCCESS_REPORTED=false BOARD_SUCCESS_REPORT_STEP=0 TARGET_VERSION_CONFIRMED=false
+
 load_status_state() {
     test -r "$STATUS" || return 0
+    v=$(status_bool board_success_reported); test -n "$v" && BOARD_SUCCESS_REPORTED=$v
+    v=$(status_number board_success_report_step); test -n "$v" && BOARD_SUCCESS_REPORT_STEP=$v
+    v=$(status_bool board_success_confirmed); test -n "$v" && BOARD_SUCCESS_CONFIRMED=$v
+    v=$(status_bool cleanup_confirmed); test -n "$v" && CLEANUP_CONFIRMED=$v
+    v=$(status_bool target_version_confirmed); test -n "$v" && TARGET_VERSION_CONFIRMED=$v
     v=$(status_bool transfer_started); test -n "$v" && TRANSFER_STARTED=$v
     v=$(status_bool original_service_authoritative); test -n "$v" && ORIGINAL_AUTH=$v
     v=$(status_bool abort_allowed); test -n "$v" && ABORT_ALLOWED=$v
@@ -130,14 +137,14 @@ write_status() {
     test "$STARTED_AT" != 0 || STARTED_AT=$now
     tmp=$STATUS.tmp.$$
     case "$SERVICE_PID" in ''|*[!0-9]*) SERVICE_PID=0 ;; esac
-    printf '{"schema":"%s","run_id":"%s","state":"%s","phase":"%s","terminal":%s,"progress":%s,"offset":%s,"length":%s,"transfer_started":%s,"original_service_authoritative":%s,"abort_allowed":%s,"recovery":"%s","recovery_attempts":%s,"resume_baseline_offset":%s,"recovery_deadline_at":%s,"reason":"%s","detail":"%s","result_type":"%s","runner_pid":%s,"hook_pid":%s,"service_pid":%s,"started_at":%s,"last_activity_at":%s,"updated_at":%s,"package_sha256":"%s","firmware_sha256":"%s","board_ota_step":%s,"c36e_seen":%s,"c36e_status":%s,"c36e_initial_status":%s,"c36e_last_status":%s,"c36e_event_count":%s,"c36e_duplicate_count":%s,"c350_sent":%s,"c357_sent":%s,"c5a8_sent":%s,"state_restored":%s,"service_restart_requested":%s,"service_restart_verified":%s,"mqtt_isolation_requested":%s,"mqtt_isolated":%s,"boot_id":"%s","heartbeat_uptime":%s,"last_transfer_uptime":%s,"last_ota_uptime":%s,"last_gdb_uptime":%s,"completion_started_uptime":%s,"tracing_stop_since_uptime":%s,"board_success_confirmed":%s,"cleanup_confirmed":%s}\n' \
+    printf '{"schema":"%s","run_id":"%s","state":"%s","phase":"%s","terminal":%s,"progress":%s,"offset":%s,"length":%s,"transfer_started":%s,"original_service_authoritative":%s,"abort_allowed":%s,"recovery":"%s","recovery_attempts":%s,"resume_baseline_offset":%s,"recovery_deadline_at":%s,"reason":"%s","detail":"%s","result_type":"%s","runner_pid":%s,"hook_pid":%s,"service_pid":%s,"started_at":%s,"last_activity_at":%s,"updated_at":%s,"package_sha256":"%s","firmware_sha256":"%s","board_ota_step":%s,"c36e_seen":%s,"c36e_status":%s,"c36e_initial_status":%s,"c36e_last_status":%s,"c36e_event_count":%s,"c36e_duplicate_count":%s,"c350_sent":%s,"c357_sent":%s,"c5a8_sent":%s,"state_restored":%s,"service_restart_requested":%s,"service_restart_verified":%s,"mqtt_isolation_requested":%s,"mqtt_isolated":%s,"boot_id":"%s","heartbeat_uptime":%s,"last_transfer_uptime":%s,"last_ota_uptime":%s,"last_gdb_uptime":%s,"completion_started_uptime":%s,"tracing_stop_since_uptime":%s,"board_success_confirmed":%s,"cleanup_confirmed":%s,"board_success_reported":%s,"board_success_report_step":%s,"target_version_confirmed":%s}\n' \
         "$SCHEMA" "$RUN_ID" "$state" "$phase" "$terminal" "$PROGRESS" "$OFFSET" "$LENGTH" \
         "$TRANSFER_STARTED" "$ORIGINAL_AUTH" "$ABORT_ALLOWED" "$RECOVERY" "$RECOVERY_ATTEMPTS" "$RESUME_BASELINE_OFFSET" "$RECOVERY_DEADLINE_AT" \
         "$(json_escape "$reason")" "$(json_escape "$detail")" "$RESULT_TYPE" "$$" "$HOOK_PID" "$SERVICE_PID" \
         "$STARTED_AT" "$now" "$now" "$PACKAGE_SHA" "$FIRMWARE_SHA" "$BOARD_STEP" "$C36E_SEEN" "$C36E_STATUS" \
         "$C36E_INITIAL_STATUS" "$C36E_LAST_STATUS" "$C36E_EVENT_COUNT" "$C36E_DUPLICATE_COUNT" "$C350_SENT" "$C357_SENT" "$C5A8_SENT" "$STATE_RESTORED" \
         "$SERVICE_RESTART_REQUESTED" "$SERVICE_RESTART_VERIFIED" "$MQTT_ISOLATION_REQUESTED" "$MQTT_ISOLATED" \
-        "$(json_escape "$BOOT_ID")" "${MONO_NOW:-0}" "${LAST_TRANSFER_UPTIME:-0}" "${LAST_OTA_UPTIME:-0}" "${LAST_GDB_UPTIME:-0}" "${FINALIZE_SINCE:-0}" "${TRACE_SINCE:-0}" "${BOARD_SUCCESS_CONFIRMED:-false}" "${CLEANUP_CONFIRMED:-false}" > "$tmp" || return 1
+        "$(json_escape "$BOOT_ID")" "${MONO_NOW:-0}" "${LAST_TRANSFER_UPTIME:-0}" "${LAST_OTA_UPTIME:-0}" "${LAST_GDB_UPTIME:-0}" "${FINALIZE_SINCE:-0}" "${TRACE_SINCE:-0}" "${BOARD_SUCCESS_CONFIRMED:-false}" "${CLEANUP_CONFIRMED:-false}" "${BOARD_SUCCESS_REPORTED:-false}" "${BOARD_SUCCESS_REPORT_STEP:-0}" "${TARGET_VERSION_CONFIRMED:-false}" > "$tmp" || return 1
     mv "$tmp" "$STATUS" || return 1
 }
 
@@ -692,6 +699,11 @@ EOF
             awk -v old="$C36E_EVENT_COUNT" -v now="$MONO_NOW" \
                 'NR>old {printf "index=%s status=%s board_step=%s observed_uptime=%s\n", NR, $1, $2, now}' \
                 "$HOOK_STATUS.c36e" >> "$RUN_DIR/c36e-events.log"
+            success_step=$(awk '$1==5 {step=$2; found=1} END {if(found) print step}' "$HOOK_STATUS.c36e")
+            case "$success_step" in
+                ''|*[!0-9]*) ;;
+                *) BOARD_SUCCESS_REPORTED=true BOARD_SUCCESS_REPORT_STEP=$success_step ;;
+            esac
             C36E_EVENT_COUNT=$events
             C36E_STATUS=$C36E_LAST_STATUS C36E_SEEN=true LAST_OTA_UPTIME=$MONO_NOW LAST_GDB_UPTIME=$MONO_NOW
             log_event "uptime=$MONO_NOW C36E=$C36E_STATUS board_step=$BOARD_STEP events=$events"

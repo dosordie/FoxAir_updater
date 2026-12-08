@@ -58,11 +58,16 @@ class V10SupervisorDiagnosticsTests(unittest.TestCase):
                 + "observe_completion\n"
                 + 'printf "after=%s\\n" "$C36E_EVENT_COUNT"\n'
             )
+            script += 'printf "reported=%s step=%s\\n" "$BOARD_SUCCESS_REPORTED" "$BOARD_SUCCESS_REPORT_STEP"\n'
+            script += f"printf '6 12\\n' >> {shlex.quote(str(root / 'hook.json.c36e'))}\n"
+            script += 'observe_completion\nprintf "retained=%s step=%s\\n" "$BOARD_SUCCESS_REPORTED" "$BOARD_SUCCESS_REPORT_STEP"\n'
             result = subprocess.run(["sh", "-c", script], text=True, capture_output=True, check=True)
             self.assertIn("1:5:5:1:5", result.stdout)
             self.assertIn("after=5", result.stdout)
+            self.assertIn("reported=true step=12", result.stdout)
+            self.assertIn("retained=true step=12", result.stdout)
             rows = (root / "c36e-events.log").read_text(encoding="utf-8").splitlines()
-            self.assertEqual(len(rows), 5)
+            self.assertEqual(len(rows), 6)
             self.assertIn("status=3", rows[3])
             self.assertIn("status=5", rows[4])
 

@@ -38,3 +38,24 @@ Lokale Shell-/Python-Regressionen sind vorbereitet und ausgeführt. Die
 VM-Abnahme inklusive GDB-Stillstand, vollständigem Transfer, Resume,
 USB-Unterbrechungen, GUI-Verfügbarkeit und Reboot/Reconnect folgt separat.
 Die vorgeschlagenen 60-/900-Sekunden-Grenzen müssen dabei geprüft werden.
+
+## Sichtbare Mainboard-Erfolgsmeldung
+
+Eine zum Run gehörende, im Hook auf die erwartete SSID geprüfte C36E-5-Meldung
+setzt `board_success_reported` dauerhaft im Laufstatus. Der dabei beobachtete
+Board-Step steht separat in `board_success_report_step`. Die Meldung überlebt
+weitere C36E-Ereignisse, Recovery und die Klassifizierung eines verlorenen Runners.
+Der strengere bestehende Erfolgsabschluss bleibt in `board_success_confirmed`
+und `cleanup_confirmed` nachvollziehbar.
+
+Die Windows-Anzeige erhält die Mainboard-Erfolgsmeldung bei ausstehendem
+LTE-Abschluss und nennt bei Recovery ausdrücklich die erforderliche
+Kommunikationswiederherstellung. Laufende Zielversion und LTE-Cleanup werden
+als eigene Zeilen angezeigt. Die laufende Zielversion bleibt ohne tatsächlichen
+Versionsnachweis unbestätigt. `target_version_confirmed` wird durch eine
+Erfolgsmeldung oder 100 Prozent Transfer nicht automatisch gesetzt.
+
+Die tatsächliche Versionsabfrage/Displaybestätigung und die daran gebundene
+aktive Kommunikations-Recovery mit gegebenenfalls freigegebenem DTU-Neustart
+stehen als gesonderter Teil der Issue-Ergänzung weiter aus. Die aktuelle
+Neustartaktion bleibt bei aktivem oder verwaistem OTA-Lauf gesperrt.

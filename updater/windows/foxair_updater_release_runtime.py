@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 import time
+from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import QTimer
@@ -9,6 +10,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 import foxair_updater_release_product as release
+from updater.common.ota_completion_display import completion_display
 
 
 PASSIVE_STATUS_STALE_SECONDS = 10.0
@@ -87,6 +89,35 @@ class MainWindow(release.MainWindow):
                 self._passive_status_same_since = now
 
         super()._render_runner_status(status)
+        run_id = str(status.get("run_id") or "")
+        if run_id != getattr(self, "_completion_run_id", None):
+            self._completion_run_id = run_id
+            self._completion_evidence = {}
+        evidence = getattr(self, "_completion_evidence", {})
+        for key in ("board_success_reported", "board_success_confirmed",
+                    "target_version_confirmed", "cleanup_confirmed"):
+            if status.get(key) is True and run_id:
+                evidence[key] = True
+        self._completion_evidence = evidence
+        message = completion_display({**status, **evidence})
+        if message:
+            lines = [
+                "<b>" + escape(message["headline"]) + "</b>",
+                "Mainboard — " + escape(message["mainboard"]),
+                "Laufende Zielversion — " + escape(message["version"]),
+                "LTE-Dienst und Debugger-Abschluss — " + escape(message["cleanup"]),
+            ]
+            lines.extend(escape(message[key]) for key in ("note", "version_note") if message[key])
+            self.runner_status_text.setText("<br>".join(lines))
+            self.progress_text.setText(message["headline"] + " " + message["note"])
+            if hasattr(self, "progress_sources"):
+                self.progress_sources.setText(
+                    "Laufende Zielversion — " + message["version"]
+                    + "\nLTE-Dienst und Debugger-Abschluss — " + message["cleanup"]
+                )
+            if run_id and getattr(self, "_completion_notice_run", None) != run_id:
+                self._completion_notice_run = run_id
+                self._log("[OK] " + message["headline"] + " " + message["note"])
 
     def _schedule_terminal_auto_finalize(self, status: dict) -> None:
         run_id = str(status.get("run_id") or "").strip()
