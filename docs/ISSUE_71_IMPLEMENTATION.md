@@ -287,3 +287,29 @@ nächsten Lab-Änderung ist die tatsächlich installierte Simulatorfassung erneu
 mit `VM_OTA_Simulator` einschließlich Reset-Fix `5a54555` abzugleichen. Die ältere
 Werkzeugkopie im Runnerbranch darf keine zwischenzeitlichen Simulatoränderungen
 überschreiben.
+
+## Wiederaufnahme im freigegebenen Lab (08.12.2026)
+
+Nach Benutzerfreigabe wurde der vorherige Lauf einschließlich unveröffentlichter
+Display-Tempdateien gesichert. Die Simulatorentwicklung bleibt separat auf
+`work/issue-71-simulator-timing`; produktive UART-/Yield-Bedingungen bleiben
+unverändert. Der unveränderte Runner `81dc88a` wird dort zunächst mit V1.0/V3.5
+bis zum echten Abschluss geprüft. Eine kurze ADB-Unterbrechung wurde bereits
+erfolgreich überstanden; beide Neustartwege wurden während C5A8 verweigert.
+
+Die C544-Adresse wurde an beiden Original-ELFs offline erneut bestätigt:
+V1.0 `0x1BBAC`, V1.2 `0x1C1BC`. Die optionale Beobachtung im bestehenden
+Lab-GDB schreibt jetzt zusätzlich Boot-ID, Paket-SHA256 und Beobachtungs-Uptime.
+Beide getrennten Supervisoren akzeptieren diesen Nachweis nur bei aktuellem
+Boot, gleichem Paket, passendem SSID, exakt 26 Byte und einer Beobachtung
+innerhalb des aktuellen Laufs. Unterschiedliche frische C544-Aussagen bleiben
+ein Widerspruch; ein passender zweiter Read verdeckt ihn nicht. Ein solcher
+Nachweis vermeidet einen zweiten GDB-Attach. Fehlt er, bleibt der bisherige
+optionale Probe-/Displaypfad bestehen. Kein Warten auf C544 verlängert den
+normalen Detach. Marker, TLS-Lab-Datei und tatsächlicher QEMU-Prozess sind
+weiterhin nötig; keine neue Freigabe auf physischer Hardware.
+
+Ausführende Shellregressionen prüfen beide Versionen einschließlich fremdem
+Paket, altem Boot, Zeit vor Laufstart/in der Zukunft, unvollständigem Kontext,
+falschem Ziel und widersprüchlichen Quellen. Dynamische Abnahme dieses neuen
+Inline-Kontexts noch offen; Entwicklungsartefakt dafür: `0.5.4-dev.11`.

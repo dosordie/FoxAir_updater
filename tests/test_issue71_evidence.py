@@ -21,6 +21,44 @@ def function(source, name):
 
 @unittest.skipUnless(shutil.which("sh") and os.name != "nt", "POSIX shell required")
 class EvidenceShellTests(unittest.TestCase):
+    def test_inline_c544_requires_run_package_boot_uptime_and_no_conflict(self):
+        setup = """
+boot_fingerprint() { echo this-boot; }
+uptime_seconds() { echo 200; }
+completion_recovery_enabled() { test "$LAB" = true; }
+completion_board_ready() { return 0; }
+json_string() { case "$1" in wire_version) echo 0034;; software_code) echo 82400644;; target_ssid) echo 0063;; esac; }
+STARTED_UPTIME=100 LAB=true PACKAGE_SHA_FILE="$RUN_DIR/package.sha256"
+SHELL_BIN=/bin/sh HOOK=/never-launch-a-second-debugger
+"""
+        body = """
+printf 'this-boot pinned-package 150\n' > "$HOOK_STATUS.lab-c544.context"
+version_evidence
+test "$TARGET_VERSION_CONFIRMED:$INLINE_VERSION_CURRENT" = true:true
+probe_target_version
+test ! -e "$RUN_DIR/version-probe.attempted"
+for context in 'previous-boot pinned-package 150' 'this-boot other-package 150' 'this-boot pinned-package 99' 'this-boot pinned-package 201' 'this-boot pinned-package invalid' 'this-boot pinned-package 150 unexpected'; do
+    printf '%s\n' "$context" > "$HOOK_STATUS.lab-c544.context"
+    version_evidence
+    test "$TARGET_VERSION_CONFIRMED:$INLINE_VERSION_CURRENT" = false:false
+done
+printf 'this-boot pinned-package 150\n' > "$HOOK_STATUS.lab-c544.context"
+LAB=false; version_evidence; test "$TARGET_VERSION_CONFIRMED" = false
+LAB=true
+STARTED_UPTIME=0; version_evidence; test "$TARGET_VERSION_CONFIRMED" = false
+STARTED_UPTIME=100
+# Contradictory inline evidence must not be hidden by a matching later probe.
+printf '0033' | dd of="$HOOK_STATUS.lab-c544" bs=1 seek=22 conv=notrunc 2>/dev/null
+echo this-boot > "$RUN_DIR/version-probe.boot"
+version_evidence
+test "$TARGET_VERSION_CONFIRMED:$INLINE_VERSION_CURRENT" = false:true
+"""
+        frame = b"\x00\x63" + b"823003140000" + b"824006440034"
+        self.run_both(setup, body, ["version_evidence", "probe_target_version"], {
+            "package.sha256": b"pinned-package\n", "hook.lab-c544": frame,
+            "version-probe.json.c544": frame,
+        })
+
     def test_display_confirmation_atomically_publishes_the_file_it_wrote(self):
         setup = """
 RUN_ID=test PID_FILE="$RUN_DIR/runner.pid"

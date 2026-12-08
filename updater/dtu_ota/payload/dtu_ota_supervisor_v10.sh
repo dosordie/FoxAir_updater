@@ -748,28 +748,53 @@ version_evidence() {
             TARGET_VERSION_CONFIRMED=true TARGET_VERSION_SOURCE=display
         fi
     fi
+    INLINE_VERSION_CURRENT=false
+    version_conflict=false
+    version_payloads=
+    # A new C544 handler invocation in the EXISTING session is preferable to
+    # a second attach. This optional capture remains strictly QEMU-only.
+    if test -r "$HOOK_STATUS.lab-c544.context" && completion_recovery_enabled; then
+        read -r captured_boot captured_package captured_uptime extra < "$HOOK_STATUS.lab-c544.context"
+        now=$(uptime_seconds)
+        case "$captured_uptime:$now" in *[!0-9:]*|:*|*:) captured_uptime=0 ;; esac
+        if test -z "$extra" && test "$captured_boot" = "$current_boot" &&
+           test "$captured_package" = "$(tr -d ' \r\n' < "$PACKAGE_SHA_FILE")" &&
+           test -n "$captured_package" && test "$captured_uptime" -gt 0 && test "$STARTED_UPTIME" -gt 0 &&
+           test "$captured_uptime" -ge "$STARTED_UPTIME" && test "$captured_uptime" -le "$now"; then
+            version_payloads="$HOOK_STATUS.lab-c544"
+        fi
+    fi
     if test -r "$RUN_DIR/version-probe.boot" &&
        test "$(cat "$RUN_DIR/version-probe.boot")" = "$current_boot" &&
        test -r "$RUN_DIR/version-probe.json.c544"; then
-        actual=$(od -An -tx1 -j14 -N12 "$RUN_DIR/version-probe.json.c544" | tr -d '[:space:]')
+        version_payloads="$version_payloads $RUN_DIR/version-probe.json.c544"
+    fi
+    for version_payload in $version_payloads; do
+        test -r "$version_payload" || continue
+        actual=$(od -An -tx1 -j14 -N12 "$version_payload" | tr -d '[:space:]')
         expected=$(printf '%s%s' "$expected_code" "$expected_wire" | od -An -tx1 | tr -d '[:space:]')
-        ssid=$(od -An -tx1 -N2 "$RUN_DIR/version-probe.json.c544" | tr -d '[:space:]')
-        if test "$ssid" = "$(json_string target_ssid)" && test "$(wc -c < "$RUN_DIR/version-probe.json.c544")" -eq 26; then
+        ssid=$(od -An -tx1 -N2 "$version_payload" | tr -d '[:space:]')
+        if test "$ssid" = "$(json_string target_ssid)" && test "$(wc -c < "$version_payload")" -eq 26; then
+            test "$version_payload" != "$HOOK_STATUS.lab-c544" || INLINE_VERSION_CURRENT=true
             if test "$actual" = "$expected"; then
                 TARGET_VERSION_CONFIRMED=true TARGET_VERSION_SOURCE=C544
             else
-                # Fresh, complete board evidence for this SSID contradicts
-                # a manual display confirmation. Never authorize recovery
-                # on the manual claim in that case.
-                TARGET_VERSION_CONFIRMED=false TARGET_VERSION_SOURCE=
+                version_conflict=true
             fi
         fi
+    done
+    # Neither a manual claim nor a second matching observation may conceal
+    # a contradictory current C544 from this same update.
+    if test "$version_conflict" = true; then
+        TARGET_VERSION_CONFIRMED=false TARGET_VERSION_SOURCE=
     fi
 }
 
 probe_target_version() {
     completion_recovery_enabled || return 1
     completion_board_ready || return 1
+    version_evidence
+    test "$INLINE_VERSION_CURRENT" != true || return 0
     boot=$(boot_fingerprint)
     if test "$(cat "$RUN_DIR/version-probe.attempted" 2>/dev/null)" = "$boot"; then
         version_evidence

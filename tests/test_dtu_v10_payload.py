@@ -31,4 +31,4 @@ class V10PayloadTests(unittest.TestCase):
 
 
 # Reviewed Issue #71: opt-in QEMU observation and lab-only offline C544 symbol resolution.
-V12_HOOK_SHA256 = "ce5cb40ed461052f4be6b51c55b16ac38c1e9148128ad80419e8337b261f6587"
+V12_HOOK_SHA256 = "f268af1211c891b1d81e45f7714e7d89b54100571277ac968b5073606f553d81"

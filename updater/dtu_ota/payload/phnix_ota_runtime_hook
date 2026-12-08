@@ -733,7 +733,9 @@ make_gdb_script() {
         case "$lab_cmd" in
             *qemu-arm*phnixIot4G.tls-lab*)
                 if LAB_C544_SITE=$(resolve_c544_site); then
-                    rm -f "$STATUS.lab-c544" "$STATUS.lab-c544.new"
+                    rm -f "$STATUS.lab-c544" "$STATUS.lab-c544.new" "$STATUS.lab-c544.context" "$STATUS.lab-c544.context.new"
+                    LAB_C544_BOOT=$(cat /proc/sys/kernel/random/boot_id)
+                    LAB_C544_PACKAGE=$(tr -d ' \r\n' < "$(dirname "$STATUS")/package.sha256" 2>/dev/null || true)
                     echo "PHNIX optional lab C544 observation site=$LAB_C544_SITE"
                     LAB_C544_INIT=$(cat <<LABEOF
 set \$lab_c544_site = $LAB_C544_SITE
@@ -753,6 +755,7 @@ LABEOF
     if \$r1 == 26 && *(unsigned char *)\$r0 == 0 && *(unsigned char *)(\$r0+1) == 0x63
       dump binary memory $STATUS.lab-c544.new \$r0 \$r0+26
       shell mv $STATUS.lab-c544.new $STATUS.lab-c544
+      shell printf '%s %s ' '$LAB_C544_BOOT' '$LAB_C544_PACKAGE' > $STATUS.lab-c544.context.new; cut -d. -f1 /proc/uptime >> $STATUS.lab-c544.context.new; mv $STATUS.lab-c544.context.new $STATUS.lab-c544.context
       printf "PHNIX lab-c544 observed after C36E5\n"
     end
   end
