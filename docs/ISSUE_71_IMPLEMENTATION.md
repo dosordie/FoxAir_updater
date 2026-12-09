@@ -590,3 +590,39 @@ Der fehlgeschlagene dev.12-Lauf ist vollständig unter
 weil der Exitstatus jetzt per `wait` auf den laufenden Hook ermittelt wird; die
 Bestätigung auf echter Hardware bleibt offen. C544-Forschung und weitere
 Recovery-Erweiterungen sind zurückgestellt. Simulator unverändert.
+
+## Testrunde 2 auf `0.5.4-dev.13` (09.12.2026, V1.2, Mini-FW)
+
+Keine Änderung an der DTU-Payload. `devtools/issue71_lab_campaign.py` akzeptiert
+`--crash-at` jetzt mehrfach (je ein Dienstabsturz pro Schwelle, nie während
+Neustart/Hook-Anbindung). Der Absturz nach C36E 5 wird labseitig injiziert.
+
+| Fall | Ergebnis |
+|------|----------|
+| Absturz bei 50 % | `success`, `recovery_attempts=1`, `wait_rc=0`, Lock frei |
+| Zwei Abstürze (10 % und 60 %) | `success`, `recovery_attempts=2`, `wait_rc=0`, Lock frei |
+| Absturz bei 99 % (Offset 24528/24576, nach ACK des letzten Blocks, vor Status 3/5) | kein Resume, nach 20 min `recovery-required`/`hook_monitor_lost`, Lock gehalten |
+| Absturz nach C36E 5 / Step 12, Hook noch aktiv | `recovery-required`/`service_identity_changed`, Board-Erfolg bestätigt, Lock gehalten |
+
+- **Weitere veraltete Status?** Statisch geprüft: `start_resume_hook` verwirft
+  `$HOOK_STATUS` und `.exit` und setzt `HOOK_EXIT_RC` zurück; Stall-Zähler werden
+  nach jedem Resume zurückgesetzt; die C36E-Historie wird absichtlich fortgeführt
+  (Konflikterkennung). Der Doppelabsturz bestätigt das dynamisch. Kein weiterer
+  Fall gefunden.
+- **99 %:** Der neu gestartete Dienst beginnt nach C544 (Version 0033) mit
+  C350/C357 neu, danach antwortet der Board-Simulator nicht mehr (Dienstlog:
+  „485 connected error“). Wahrscheinlich bildet der Simulator den Zustand
+  „alle Blöcke übertragen, Status 3/5 offen“ nach einem Neustart nicht ab; reale
+  Board-Reaktion unbekannt. Supervisor fail-closed, kein falscher Erfolg.
+  Simulator nicht geändert.
+- **Nach C36E 5:** Das Board ist fertig, der Supervisor kann den Abschluss mit
+  geänderter Dienstidentität aber nicht beweisen und hält den Lock. Bewusst
+  konservativ, nicht verändert.
+- **Hook-Sites nach DTU-Version (Codeprüfung):** Auswahl ausschließlich über den
+  vollen SHA256 von `/data/phnixIot4G` (`build_profiles.lookup_build`); unbekannt
+  → Abbruch vor Upload. V1.0 und V1.2 haben getrennte Hooks und Supervisoren ohne
+  gemeinsame Adressen; Supervisor (`EXPECTED_SERVICE_FIXED`/Build-ID, auch nach
+  Neustart/Resume) und Hook (`verify` in `run` und `resume`) prüfen den Build auf
+  der DTU erneut. V1.2-RAM-Diagnosen (`phnix_modem_info`, Statistik-Werkzeuge,
+  Bedienanzeige) sind auf den V1.2-Hash beschränkt. Die verschobenen
+  `app`-Offsets 0x20–0x48 können daher nicht versionsübergreifend greifen.

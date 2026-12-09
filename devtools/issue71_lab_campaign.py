@@ -48,7 +48,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--observe", required=True)
     parser.add_argument("--timeout", type=int, default=1500)
-    parser.add_argument("--crash-at", type=int)
+    parser.add_argument("--crash-at", type=int, action="append", default=[],
+                        help="crash the service once at each progress percent (repeatable)")
     parser.add_argument("--offline-at", type=int)
     args = parser.parse_args()
     run_id = _run_id(args.observe)
@@ -59,7 +60,8 @@ def main():
     results = ROOT / "results" / run_id
     results.mkdir(parents=True, exist_ok=True)
     deadline, online_at, previous = time.monotonic() + args.timeout, None, None
-    crashed = disconnected = False
+    pending_crashes = sorted(set(args.crash_at))
+    disconnected = False
     with (results / "campaign.jsonl").open("a", buffering=1) as log:
         def emit(event, **values):
             line = json.dumps(dict(event=event, run_id=run_id, monotonic=time.monotonic(), **values))
@@ -98,18 +100,18 @@ def main():
                     emit("outcome", status=status, evidence=str(results))
                     return 0 if status.get("terminal") and status.get("result_type") in {"success", "same-version"} else 1
                 percent = int(status.get("progress", 0))
-                if args.crash_at is not None and percent >= args.crash_at and not crashed:
+                if pending_crashes and percent >= pending_crashes[0] and status.get("phase") not in {"recovery-service-restart", "recovery-hook-attach"}:
                     # Preserve the actual durable record BEFORE killing QEMU.
                     # A later zero record must not be mistaken for a missing
                     # pre-crash checkpoint or reconstructed from held status.
                     raw = client.adb.read_file('/data/phnixIot_device_OTA_INFO')
-                    (results / 'ota-info-before-crash.bin').write_bytes(raw)
+                    (results / f'ota-info-before-crash-{pending_crashes[0]}.bin').write_bytes(raw)
                     emit('durable-before-crash', length_bytes=len(raw),
                          crc_ok=len(raw) == 220 and int.from_bytes(raw[:4], 'little') == _crc16_x25(raw[4:]),
                          offset=int.from_bytes(raw[212:216], 'little') if len(raw) == 220 else None,
                          length=int.from_bytes(raw[216:220], 'little') if len(raw) == 220 else None)
                     control("service-crash")
-                    crashed = True
+                    pending_crashes.pop(0)
                 if args.offline_at is not None and percent >= args.offline_at and not disconnected:
                     control("offline")
                     online_at = time.monotonic() + 8
