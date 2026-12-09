@@ -3,7 +3,7 @@ name: tests
 on:
   workflow_dispatch:
   push:
-    branches: [work/**]
+    branches: [work, 'work/**']
   pull_request:
     branches: [main]
 
