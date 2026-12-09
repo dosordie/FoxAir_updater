@@ -82,8 +82,11 @@ Der autonome Runner übernimmt insbesondere:
 - Wiederanbindung des Runtime-Monitorings;
 - direkten kontrollierten Neustart von `phnixIot4G` nach einem Dienst-Crash;
 - Wiederaufnahme anhand des persistenten PHNIX-OTA-Offsets;
-- 20-Minuten-Stall-Recovery;
+- 20-Minuten-Stall-Recovery während der Übertragung;
+- zusätzliche Abschlussüberwachung (15 Minuten nach der Übertragung bzw. anhaltender Debugger-Tracing-Stopp);
 - maximal drei automatische Recovery-Vorgänge pro OTA-Lauf.
+
+Mainboard-Erfolg, Hook-Cleanup und Zielversionsnachweis werden getrennt bewertet. Ein nicht bestätigter Abschluss hält die Update-Sperre und erhält die Diagnose. Experimentelle Kommunikations-Recovery und Modem-Neustart während eines festgefahrenen OTA bleiben auf das QEMU-Lab beschränkt.
 
 MQTT bleibt beim normalen Vollupdate verbunden.
 

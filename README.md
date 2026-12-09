@@ -125,6 +125,8 @@ Nach Wiederherstellung der Verbindung kann über **Status prüfen** der aktuelle
 
 Das LTE-Modul bzw. die Wärmepumpe sollte während eines laufenden Updates trotzdem nicht absichtlich neu gestartet oder stromlos gemacht werden.
 
+Seit v0.5.4 werden Firmwareübertragung, Mainboard-Erfolg und Abschluss des LTE-Hooks getrennt überwacht. Bleibt der Abschluss unklar, sichert der Runner den Zustand und hält die Update-Sperre. Über **Status prüfen** kann ein später bestätigter Abschluss erneut eingelesen werden. Bitte bei einem gesicherten Fehlerzustand das Diagnosepaket speichern, statt ein zweites Update oder einen Neustart zu erzwingen.
+
 ---
 
 ## Screenshots
@@ -186,7 +188,10 @@ Dazu gehören unter anderem:
 - LTE-DTU-Debugmonitor;
 - Diagnosepaket;
 - erweiterte Updateoptionen;
+- kontrollierter Neustart des PHNIX-Dienstes bzw. des LTE-Modems unter **Erweitert**;
 - Wartung ausgewählter interner Statistikzähler.
+
+Der separate LTE-Modem-Neustart ist für den Leerlauf vorgesehen. Während eines unklaren oder aktiven OTA sind die experimentellen Recovery-Aktionen auf das QEMU-Lab beschränkt. Ein automatischer Modem-Neustart durch den Updater findet nicht statt.
 
 Für ein normales Update sollten diese Einstellungen unverändert bleiben.
 

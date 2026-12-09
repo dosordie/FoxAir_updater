@@ -136,6 +136,7 @@ C350
 → Promotion
 → C36E Status 5
 → Board-Step 12
+→ bestätigter Hook-Abschluss / Cleanup
 → terminaler Erfolg
 ```
 
@@ -147,7 +148,11 @@ Der Button **Status prüfen** liest den persistenten Laufzustand des LTE-Modems.
 
 Bei einem LTE-/Linux-Reboot kann der Runner anhand seines persistenten Zustands zwischen einem Prozessverlust und einem echten Bootwechsel unterscheiden. Ein später fortgesetzter Mainboard-Lauf darf nicht fälschlich als Erfolg eines bereits verlorenen Host-Laufs ausgegeben werden.
 
+Seit v0.5.4 überwacht der Runner zusätzlich die Abschlussphase (15 Minuten nach der Übertragung bzw. anhaltender Tracing-Stopp). Mainboard-Erfolg, Hook-Cleanup und Zielversionsnachweis bleiben getrennte Informationen. Ist der Abschluss nicht sicher nachweisbar, bleiben Update-Sperre und Diagnose erhalten. Ein verspäteter regulärer Abschluss kann anhand der gespeicherten Nachweise erkannt werden.
+
 ## Wartung
+
+Über **Erweitert** kann im Leerlauf neben dem PHNIX-Kommunikationsdienst auch das gesamte LTE-Modem separat neu gestartet werden (**LTE-Modem neu starten**). ADB und WarmLink können dabei vorübergehend offline sein. Der Neustart während eines aktiven oder ungeklärten OTA und die kontrollierte Kommunikations-Recovery sind derzeit nur im QEMU-Lab freigegeben; kein automatischer LTE-Neustart.
 
 Unter **Erweitert** können ausgewählte persistente PHNIX-Statistikzähler geprüft und gezielt geändert werden:
 

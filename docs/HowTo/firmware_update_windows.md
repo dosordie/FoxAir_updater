@@ -92,7 +92,9 @@ Nach Abschluss der eigentlichen Datenübertragung kann die Anzeige bereits 100 %
 
 ![Firmware vollständig übertragen, Mainboard verarbeitet noch](LTE_upload_fertig.png)
 
-Technisch wird der Erfolg erst nach der finalen Mainboard-Rückmeldung **C36E Status 5 / Board-Step 12** als abgeschlossen gewertet. Ein Verbindungsabbruch oder das Erreichen von 100 % darf nicht als Erfolg interpretiert werden.
+Technisch setzt der reguläre Abschluss die finale Mainboard-Rückmeldung **C36E Status 5 / Board-Step 12** und einen bestätigten Abschluss des OTA-Hooks voraus. Ein Verbindungsabbruch oder das Erreichen von 100 % darf nicht als Erfolg interpretiert werden.
+
+Bleibt der Abschluss unklar, greift seit v0.5.4 eine zusätzliche Abschlussüberwachung. Der Runner sichert den Zustand, behält die Sperre und ermöglicht die Diagnose. Über **Status prüfen** kann ein später nachgewiesener Abschluss erkannt werden. Bitte keinen Neustart erzwingen und kein zweites Update starten.
 
 Erst die ausdrückliche Erfolgsmeldung bestätigt den abgeschlossenen Mainboard-Updatepfad:
 
