@@ -1,15 +1,43 @@
-FoxAir Updater Windows v0.5.4 – Stabilitäts- und Sicherheitsverbesserungen für DTU V1.0 und V1.2.
+# FoxAir Updater Windows v0.5.4
 
-### Neu in v0.5.4
-- **Verbesserte Abschlussüberwachung:** 100 % Übertragung sind noch kein Erfolg. Mainboard-Erfolgsmeldung, vollständiger Abschluss des OTA-Hooks und Kommunikationszustand werden getrennt bewertet. Nach 15 Minuten ohne bestätigten Abschluss bzw. bei anhaltendem Debugger-Tracing-Stopp wird der Zustand gesichert und ein Diagnosepaket erstellt, statt einen Erfolg vorzutäuschen.
-- **Status / Wiederherstellung:** Verbesserte Wiederanbindung an laufende Updates, verständlichere Statusmeldungen und zusätzliche C36E-, Prozess- und Debugger-Diagnose. Ein verspäteter regulärer Abschluss kann anhand der gespeicherten Nachweise erkannt werden.
-- **Resume robuster abgesichert:** Neue Hook-Instanzen erhalten einen eigenen Exitstatus. Bei fehlendem Abschlussnachweis bleiben Sperre und Diagnose erhalten; kein zweites Update wird gestartet.
-- **LTE-Modem neu starten:** Neuer manueller Button unter Erweitert neben dem Neustart des PHNIX-Kommunikationsdienstes. Ohne aktiven OTA-Lauf kann das LTE-Modem nach Sicherheitsprüfung separat neu gestartet werden. Verwaiste Neustart-Reservierungen blockieren spätere Updates nicht mehr, sofern ihr Eigentümer nachweislich nicht mehr existiert.
-- **DTU V1.0 und V1.2:** Separate Supervisoren und Runtime-Hooks, weiterhin exakt anhand SHA256 und ELF-Build-ID geprüft. Auch der gemeinsame autonome Linux-/Raspberry-Pi-Runner erhält die Abschluss- und Sicherheitsverbesserungen.
+Dieses Update verbessert vor allem die Stabilität und Sicherheit beim Abschluss eines Firmwareupdates.
 
-### Hinweise
-- Die Firmwareübertragung erfolgt weiterhin durch den originalen PHNIX-Dienst. Ein laufendes Update nicht absichtlich unterbrechen oder die Wärmepumpe bzw. das LTE-Modem stromlos machen.
-- Eine bestätigte Mainboard-Erfolgsmeldung ist nicht automatisch ein Nachweis der ausgelesenen Zielversion oder der wiederhergestellten LTE-/Cloud-Verbindung.
-- Experimentelle Kommunikations-Recovery und der LTE-Neustart bei einem festgefahrenen OTA bleiben auf das QEMU-Lab beschränkt. Es erfolgt kein automatischer LTE-Neustart.
-- Simulatorabnahme: reguläre Updates und Gleichversionserkennung für beide DTU-Builds; V1.2-Resume nach einem bzw. mehreren Dienstabstürzen erfolgreich, auch mit vollständiger V3.5-Firmware (ein Absturz). V1.0-Resume und der V1.2-Absturz unmittelbar am Transferende sind noch nicht abschließend geklärt; in den Labortests wurde kein falscher Erfolg gemeldet. Die Ergebnisse sind in Issue #71 dokumentiert.
-- Portable ZIP und Setup EXE sind nicht kommerziell code-signiert und können Windows SmartScreen auslösen. ADB/Android Platform Tools sind separat erforderlich.
+## Was ist neu?
+
+- **Sicherer Updateabschluss:** Auch wenn bereits 100 % angezeigt werden, wartet der Updater auf die Bestätigung, dass das Mainboard die Firmware übernommen hat und der Updatevorgang auf dem LTE-Modem abgeschlossen ist.
+- **Bessere Fehlererkennung:** Bleibt die Abschlussbestätigung nach der Übertragung länger als 15 Minuten aus oder hängt die Kommunikation fest, meldet der Updater einen unklaren Abschluss und sichert die Diagnose. Es wird kein zweites Update gestartet.
+- **Verbesserte Wiederaufnahme:** Nach einem Absturz des PHNIX-Kommunikationsdienstes wird der fortgesetzte Updatevorgang zuverlässiger überwacht.
+- **Neuer Button „LTE-Modem neu starten“:** Unter **Erweitert** kann das LTE-Modem jetzt separat neu gestartet werden, sofern kein Update aktiv oder ungeklärt ist.
+
+## Was tun, wenn das Update bei 100 % stehen bleibt?
+
+1. Wärmepumpe und LTE-Modem eingeschaltet lassen. 100 % bedeutet zunächst nur, dass die Firmwaredaten übertragen wurden.
+2. Falls der Updater einen unklaren Abschluss meldet, über **Status prüfen** den aktuellen Zustand erneut abfragen. Ein verspäteter erfolgreicher Abschluss kann dadurch erkannt werden.
+3. Wenn der Updater einen Mainboard-Erfolg meldet, aber die neue Firmwareversion noch nicht bestätigen kann, die tatsächlich angezeigte Firmwareversion am Wärmepumpendisplay prüfen.
+4. Ist unter **Erweitert** der Button **„Zielversion am Display bestätigen“** freigegeben, die abgelesene Version dort eingeben (z. B. `0035` für V3.5).
+5. Bleibt der Abschluss unklar, das Diagnosepaket sichern und zur Fehleranalyse bereitstellen. Kein weiteres Firmwareupdate und keinen Neustart erzwingen.
+
+Die manuelle Versionsbestätigung dokumentiert die laufende Firmwareversion. Sie allein beendet das Update nicht und gibt keinen Modem-Neustart frei.
+
+## Wann kann ich das LTE-Modem neu starten?
+
+Wenn kein Firmwareupdate läuft oder ungeklärt ist, z. B. wenn WarmLink keine Verbindung mehr hat:
+
+1. Unter **Erweitert** auf **LTE-Modem neu starten** klicken.
+2. Die Sicherheitsabfrage bestätigen.
+3. Nach dem Neustart die Verbindung erneut prüfen.
+
+Dabei wird nur das LTE-Modem neu gestartet, nicht die Wärmepumpe. WarmLink und ADB sind vorübergehend nicht erreichbar.
+
+**Wichtig:** Die kontrollierte Kommunikations-Recovery und der Modem-Neustart bei einem festgefahrenen Firmwareupdate sind in v0.5.4 auf echten Geräten noch nicht freigegeben. Diese Funktionen werden derzeit im Simulator getestet. Auch nach 45 Minuten wird ein Neustart während eines ungeklärten Updates nicht automatisch freigegeben. Es gibt keinen automatischen Modem-Neustart.
+
+## Hinweise
+
+- DTU V1.0 und V1.2 werden weiterhin unterstützt. Reguläre Updates und Gleichversionserkennung wurden für beide Versionen im Simulator geprüft.
+- Die automatische Wiederaufnahme nach einem Dienstabsturz wurde für V1.2 erfolgreich getestet, auch mit der vollständigen V3.5-Firmware. Die Wiederaufnahme bei V1.0 und ein Absturz unmittelbar am Ende der Übertragung sind noch Gegenstand der Untersuchung.
+- Die Verbesserungen am gemeinsamen Update-Runner stehen auch unter Linux / Raspberry Pi zur Verfügung.
+- ADB / Android Platform Tools sind weiterhin separat erforderlich. Die Windows-Dateien sind nicht kommerziell signiert; Windows SmartScreen kann deshalb eine Warnung anzeigen.
+
+Firmwareupdates erfolgen wie bisher auf eigenes Risiko.
+
+Weitere technische Informationen: [Issue #71](https://github.com/dosordie/FoxAir_updater/issues/71).
