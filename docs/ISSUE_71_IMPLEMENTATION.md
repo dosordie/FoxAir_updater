@@ -1,6 +1,6 @@
 # Issue 71 — Entwicklungsstand
 
-Branch `work/issue-71-ota-watchdog`, Stand 08.12.2026. Aufbauend auf `e4ca33e`.
+Branch `work/issue-71-ota-watchdog`, Stand 09.12.2026 (`0.5.4-dev.13`). Aufbauend auf `e4ca33e`.
 Kein Merge nach `main`, kein Release und keine Installation auf einer realen DTU.
 
 ## Freigabestand
@@ -487,3 +487,106 @@ Zielversion ≠ bestätigte LTE-Bereinigung.
    Exitcode; HUP-Trap greift bei ADB-Abbruch.
 6. C544: ELF-Querverweise auf `0x935EA` (V1.2) – nur der C544-Handler darf
    schreiben; V1.0-Adresse ermitteln. Erst danach passive Beobachtung erwägen.
+
+## Abschluss-Regression nach Resume (`0.5.4-dev.13`, 09.12.2026)
+
+**Befund.** Der Lab-Lauf `issue71-v12-resume-dev12-01-failed` (`0.5.4-dev.12`) übertrug
+100 %, das Board meldete C36E 5 / Step 12, der Hook beendete sich sauber – der
+Supervisor endete trotzdem in `recovery-required` / `detach_unconfirmed` mit
+gehaltenem Lock. Reguläre Läufe ohne Dienstabsturz waren nicht betroffen.
+
+**Ursache.** Zusammenspiel zweier Änderungen:
+
+- `786bff9` (seit `windows-v0.4.3`): `package.py::_patch_supervisor_terminal_race`
+  setzt im Zweig „Hook verloren“ `HOOK_EXIT_RC=$hook_rc`. Beim Dienstabsturz ist
+  das der Status des *ersten* Hooks (in den Läufen 1).
+- `4bfdcca` (nur dieser Branch, in keinem Tag): die Erfolgsgrenze wartet nur noch
+  `if test -z "$HOOK_EXIT_RC"` auf den Hook.
+
+Nach dem Resume startet `start_resume_hook` einen neuen Hook, `HOOK_EXIT_RC`
+behielt aber den alten Wert 1. Der Resume-Hook wurde nie per `wait` abgeholt, und
+die Erfolgsgrenze las den fremden Status → `detach_unconfirmed`. Nachweis per
+xtrace und strace auf der VM: Resume-Hook `exit_group(0)`, `wait4`-Status 0. Das
+betrifft **reale DTUs bei jedem Resume** gleichermaßen (reine Shell-Logik, kein
+Simulatorartefakt). `v0.5.3` enthält `4bfdcca` nicht und ist nicht betroffen.
+
+**Korrektur (beide Supervisoren, V1.0/V1.2 weiter getrennt).**
+
+- `start_resume_hook()` setzt nach `HOOK_PID=$!` `HOOK_EXIT_RC=` zurück: ein
+  Exitstatus gehört genau zu einem Hookprozess. Keine Zeitgrenze, kein Retry,
+  keine gelockerte Prüfung – die Erfolgsgrenze wartet jetzt wieder auf den
+  tatsächlich laufenden Hook.
+- Neue Diagnosezeile `completion-checks …` direkt vor der Entscheidung mit allen
+  Eingaben der Erfolgsgrenze: `hook_pid`, `wait_rc`, `exit_proof`, Dienst-PID und
+  Identität, `state_tracer`, `detached`, Marker (`run.active`, `gdb.pid`,
+  `gdbserver.pid`), `mqtt_guard`, `recovery_attempts`. Rein lesend, eine Zeile
+  pro Lauf (Ressourcen der DTU berücksichtigt: nur `head`, `tr`, `test`).
+- Lab-Sperre in `load_package`: enthält die Firmware die Markierung
+  `FOXAIR-LAB-ONLY-TEST-IMAGE`, bricht der Supervisor ohne
+  `/data/phnixIot4G.tls-lab` mit Code 77 ab, vor jeder Dienst-, Hook- oder
+  OTA-Aktion.
+
+**Mini-Testfirmware (nur Lab).** `devtools/issue71_lab_mini_firmware.py` erzeugt
+deterministisch `FW4.56-LAB-MINI.bin` (24576 Byte, 147 Blöcke, ca. 2 Minuten
+Transfer, Resume bei 10 % möglich). Echtes Format (Cortex-M-Vektortabelle,
+Identität `82400644` + `0045`, Protokollversion V4.5, Label „V4.56“), besteht
+`create_firmware_manifest.py --full`. Enthält keinen lauffähigen Code (Handler
+`b .`). Nicht im Windows-Build (devtools werden nicht gebündelt), nicht in der GUI.
+
+**Tests.**
+
+- `tests/test_issue71_resume_exit_status.py`: führt die echten Fragmente des
+  *paketierten* Payloads (Hook-verloren-Zweig, `start_resume_hook`, Erfolgsgrenze)
+  in `sh` aus: Resume-Hook exit 0 → rc 0; exit 3 → rc 3; Mutation ohne Reset → rc 1
+  (alter Fehler reproduziert). Unter Windows übersprungen.
+- `tests/test_issue71_lab_mini_firmware.py`: Manifestprüfung, Determinismus,
+  Größe, Lab-Sperre vor `|| return 59` in beiden Supervisoren.
+- Gesamte Suite auf der Linux-VM: 382 Tests OK (1 übersprungen); `sh -n` aller
+  Payloads grün.
+
+**Dynamische Regression (VM, Mini-FW, Nachweise unter
+`/home/lte/issue71-dev13-evidence/<run>`).**
+
+| DTU | Fall | Ergebnis |
+|-----|------|----------|
+| V1.2 | regulär | `success`, `wait_rc=0`, Board-Erfolg + Cleanup bestätigt, Lock frei |
+| V1.2 | Dienstabsturz bei 10 % + Resume | `success`, `recovery=completed`, `recovery_attempts=1`, `wait_rc=0`, Lock frei |
+| V1.2 | Gleichversion | `same-version`, keine Blöcke, Lock frei |
+| V1.2 | Negativ: Hook nach C36E 5 per SIGKILL | `recovery-required`/`detach_unconfirmed`, `wait_rc=137`, Marker `run.active,gdb.pid`, Lock gehalten |
+| V1.0 | regulär | `success`, `wait_rc=0`, Board-Erfolg + Cleanup bestätigt, Lock frei |
+| V1.0 | Dienstabsturz bei 10 % + Resume | **kein Resume**: Dienst antwortet auf C544 mit C37B Status 7 statt C350; nach 20 min `recovery-required`/`hook_monitor_lost`, Lock gehalten (fail-closed korrekt, kein falscher Erfolg) |
+| V1.0 | Gleichversion | `same-version`, keine Blöcke, Lock frei |
+| V1.0 | Negativ: Hook nach C36E 5 per SIGKILL | `recovery-required`/`detach_unconfirmed`, `wait_rc=137`, Marker `run.active,gdb.pid`, Lock gehalten |
+
+Der V1.0-Lab-Wechsel wird jetzt vor jeder Matrix per Service-SHA256 geprüft
+(`57b415b0…` bzw. `7c573431…`); ein erster Versuch lief unbemerkt auf V1.2, weil
+der gehaltene Lock des Negativtests den Wechsel blockierte, und wurde verworfen.
+
+**Neuer Befund V1.0-Resume (nicht durch dev.13 verursacht).** Ein
+Crash-/Resume-Lauf für V1.0 war im Lab bisher nie validiert (siehe privates
+V1.0-Kompatibilitätsaudit, Stufe T2/T3). Der Abbruch passiert vor der
+Erfolgsgrenze, die dev.13-Korrektur ist dort nicht beteiligt. Ob eine echte
+V1.0-DTU genauso reagiert oder ob das Lab den V1.0-Resume-Zustand nicht korrekt
+abbildet, ist offen; die Klärung berührt den C544-Pfad und ist wie vereinbart
+zurückgestellt. Bis dahin gilt: V1.0-Resume im Lab nicht freigegeben, Ergebnis
+bleibt fail-closed.
+
+Der fehlgeschlagene dev.12-Lauf ist vollständig unter
+`/home/lte/issue71-dev13-evidence/issue71-v12-resume-dev12-01-failed` archiviert
+(inkl. Lab-Logs und strace).
+
+**Abnahme mit echter Firmware (292986 Byte, `FW3.5.json`).**
+
+- V1.2, Dienstabsturz bei 10 % + Resume (`issue71-v12-resume-realfw-dev13`):
+  `success`, `recovery=completed`, `recovery_attempts=1`, `wait_rc=0`,
+  `exit_proof=[0 <hook_pid>]`, keine Marker, C36E 5 / Step 12, Cleanup bestätigt,
+  Lock frei.
+- V1.0, gleicher Fall (`issue71-v10-resume-realfw-dev13`): identisch zur Mini-FW
+  – C544 → C37B Status 7, kein Resume, nach 20 min `recovery-required` /
+  `hook_monitor_lost`, Lock gehalten. Der V1.0-Befund hängt damit nicht an der
+  Mini-FW.
+
+**Offene Punkte.** Punkt 5 oben (mksh-Trap) ist für den Abschlusspfad entschärft,
+weil der Exitstatus jetzt per `wait` auf den laufenden Hook ermittelt wird; die
+Bestätigung auf echter Hardware bleibt offen. C544-Forschung und weitere
+Recovery-Erweiterungen sind zurückgestellt. Simulator unverändert.
