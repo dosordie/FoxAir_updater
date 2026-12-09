@@ -15,9 +15,11 @@ Dieses Update verbessert vor allem die Stabilität und Sicherheit beim Abschluss
 2. Falls der Updater einen unklaren Abschluss meldet, über **Status prüfen** den aktuellen Zustand erneut abfragen. Ein verspäteter erfolgreicher Abschluss kann dadurch erkannt werden.
 3. Wenn der Updater einen Mainboard-Erfolg meldet, aber die neue Firmwareversion noch nicht bestätigen kann, die tatsächlich angezeigte Firmwareversion am Wärmepumpendisplay prüfen.
 4. Ist unter **Erweitert** der Button **„Zielversion am Display bestätigen“** freigegeben, die abgelesene Version dort eingeben (z. B. `0035` für V3.5).
-5. Bleibt der Abschluss unklar, das Diagnosepaket sichern und zur Fehleranalyse bereitstellen. Kein weiteres Firmwareupdate und keinen Neustart erzwingen.
+5. Meldet das Mainboard Erfolg, hängt aber die Kommunikation des LTE-Modems, kann unter **Erweitert** **„Kommunikation kontrolliert wiederherstellen“** ausgeführt werden. Der Updater löst dabei die Updateüberwachung kontrolliert und prüft anschließend Dienst und Verbindung.
+6. Hilft das nicht und läuft das Update insgesamt seit mindestens 45 Minuten, wird **„LTE-Modem neu starten“** freigegeben, sofern Mainboard-Erfolg, Schritt 12 und die bestätigte Zielversion vorliegen. Nach dem Neustart die Version am Display **erneut** bestätigen; eine Bestätigung von vor dem Neustart wird bewusst nicht übernommen.
+7. Bleibt der Abschluss unklar, das Diagnosepaket sichern und zur Fehleranalyse bereitstellen. Kein weiteres Firmwareupdate und keinen Neustart erzwingen.
 
-Die manuelle Versionsbestätigung dokumentiert die laufende Firmwareversion. Sie allein beendet das Update nicht und gibt keinen Modem-Neustart frei.
+Die manuelle Versionsbestätigung dokumentiert die laufende Firmwareversion. Sie allein beendet das Update nicht.
 
 ## Wann kann ich das LTE-Modem neu starten?
 
@@ -29,7 +31,7 @@ Wenn kein Firmwareupdate läuft oder ungeklärt ist, z. B. wenn WarmLink keine V
 
 Dabei wird nur das LTE-Modem neu gestartet, nicht die Wärmepumpe. WarmLink und ADB sind vorübergehend nicht erreichbar.
 
-**Wichtig:** Die kontrollierte Kommunikations-Recovery und der Modem-Neustart bei einem festgefahrenen Firmwareupdate sind in v0.5.4 auf echten Geräten noch nicht freigegeben. Diese Funktionen werden derzeit im Simulator getestet. Auch nach 45 Minuten wird ein Neustart während eines ungeklärten Updates nicht automatisch freigegeben. Es gibt keinen automatischen Modem-Neustart.
+**Wichtig:** Kommunikations-Recovery und Modem-Neustart bei einem festgefahrenen Firmwareupdate sind auf unterstützten DTUs (V1.0 und V1.2) nur **manuell** per Button verfügbar und werden vor der Ausführung auf der DTU erneut vollständig geprüft. Es gibt keine automatische Recovery und keinen automatischen Modem-Neustart. Die Abnahme auf echter Hardware steht noch aus. Die automatische Versionsabfrage per Debugger bleibt dem Simulator vorbehalten.
 
 ## Hinweise
 

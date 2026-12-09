@@ -34,7 +34,7 @@ jobs:
         if: github.ref_name == 'work/issue-68-dtu-diagnostics' || startsWith(github.ref_name, 'work/issue-71-') || github.ref_name == 'claude/fervent-mayer-8d1vz9'
         shell: pwsh
         run: |
-          $version = if ($env:GITHUB_REF_NAME -eq 'claude/fervent-mayer-8d1vz9') { '0.5.4-dev.12' } elseif ($env:GITHUB_REF_NAME -eq 'work/issue-71-ota-watchdog') { '0.5.4-dev.13' } elseif ($env:GITHUB_REF_NAME -eq 'work/issue-71-ci-review-fixes') { '0.5.4-dev.9' } else { '0.5.3-dev.1' }
+          $version = if ($env:GITHUB_REF_NAME -eq 'claude/fervent-mayer-8d1vz9') { '0.5.4-dev.12' } elseif ($env:GITHUB_REF_NAME -eq 'work/issue-71-ota-watchdog') { '0.5.4-dev.14' } elseif ($env:GITHUB_REF_NAME -eq 'work/issue-71-ci-review-fixes') { '0.5.4-dev.9' } else { '0.5.3-dev.1' }
           $files = @(
             @{ path='updater/windows/foxair_updater_app.py'; pattern='(?m)^APP_VERSION\s*=\s*"[^"]+"'; replace="APP_VERSION = `"$version`"" },
             @{ path='updater/windows/foxair_updater_gui.py'; pattern='(?m)^APP_VERSION\s*=\s*"[^"]+"'; replace="APP_VERSION = `"$version`"" },

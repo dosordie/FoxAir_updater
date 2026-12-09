@@ -320,8 +320,15 @@ echo before-sixty
 NOW=160; observe_completion
 exit 2
 """
-        for out in self.run_both(setup, body, ["observe_completion"], {"gdbserver.pid": b"111\n"}):
+        lab = "completion_recovery_enabled() { return 0; }\n"
+        for out in self.run_both(lab + setup, body, ["observe_completion"], {"gdbserver.pid": b"111\n"}):
             self.assertIn("before-sixty\nattempted\nguard:97:debugger_tracing_stalled", out)
+        # Physical hardware: the same stall is guarded WITHOUT an automatic
+        # debugger interrupt; only a user-requested manual action may detach.
+        hardware = "completion_recovery_enabled() { return 1; }\n"
+        for out in self.run_both(hardware + setup, body, ["observe_completion"], {"gdbserver.pid": b"111\n"}):
+            self.assertIn("before-sixty\nguard:97:debugger_tracing_stalled", out)
+            self.assertNotIn("attempted", out)
 
     @unittest.skipUnless(sys.platform.startswith("linux") and Path("/proc/self/cmdline").is_file(), "Linux procfs required for real process identity fixture")
     def test_remote_45_minute_gate_rechecks_live_tracer_events_and_board_evidence(self):
@@ -330,8 +337,10 @@ exit 2
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)",
                                   "gdbserver", "--attach", "127.0.0.1:12345", "999999"])
         try:
+            # Physical hardware (no QEMU lab): the manual 45-minute restart gate
+            # must work and keep every live check without the lab gate.
             setup = """
-completion_recovery_enabled() { return 0; }
+completion_recovery_enabled() { return 1; }
 completion_control_identity() { return 0; }
 runner_identity() { return 1; }
 load_status_state() { :; }
@@ -368,6 +377,40 @@ exit 0
         finally:
             child.terminate()
             child.wait(timeout=5)
+
+    def test_reboot_complete_never_reuses_pre_restart_version_evidence(self):
+        # Physical hardware: no C544 probe. The status still carries the
+        # pre-restart confirmation; only a display confirmation recorded on the
+        # NEW boot may complete the run.
+        setup = """
+completion_recovery_enabled() { return 1; }
+completion_control_identity() { return 0; }
+completion_board_ready() { return 0; }
+communication_cleanup_verified() { return 0; }
+load_status_state() { TARGET_VERSION_CONFIRMED=true TARGET_VERSION_SOURCE=display; }
+boot_fingerprint() { echo boot-b; }
+json_string() { case "$1" in wire_version) echo 0034;; software_code) echo 82400644;; target_ssid) echo 0063;; esac; }
+terminal_result() { echo "terminal:$1:$TARGET_VERSION_SOURCE"; exit 0; }
+guarded_result() { echo "guard:$4:$TARGET_VERSION_CONFIRMED"; exit 0; }
+RUN_ID=test
+"""
+        body = """
+printf 'boot-a\\n' > "$RUN_DIR/reboot-authorized.boot"
+(reboot_complete_action)
+printf '0034 boot-a\\n' > "$RUN_DIR/display-version.confirm"
+(reboot_complete_action)
+printf '0035 boot-b\\n' > "$RUN_DIR/display-version.confirm"
+(reboot_complete_action)
+printf '0034 boot-b\\n' > "$RUN_DIR/display-version.confirm"
+(reboot_complete_action)
+"""
+        for out in self.run_both(setup, body, ["version_evidence", "probe_target_version", "reboot_complete_action"]):
+            self.assertEqual(out.splitlines(), [
+                "guard:reboot_verification_pending:false",
+                "guard:reboot_verification_pending:false",
+                "guard:reboot_verification_pending:false",
+                "terminal:recovery-completed:display",
+            ])
 
     def test_persisted_status_round_trips_completion_evidence_for_both_versions(self):
         globals_source = SUPERVISORS[0].read_text().split("TRANSFER_STARTED=false", 1)[1].split("load_status_state() {", 1)[0]
@@ -518,6 +561,12 @@ class RebootPresentationTests(unittest.TestCase):
                 self.assertFalse(active_reboot_allowed({**status, key: value}))
         self.assertFalse(active_reboot_allowed({**status, "observed_boot_id": "boot-b"}))
         self.assertFalse(active_reboot_allowed({**status, "completion_recovery_scope": "unvalidated"}))
+        self.assertFalse(active_reboot_allowed({k: v for k, v in status.items() if k != "completion_recovery_scope"}))
+        # Supported physical DTU: the same manual 45-minute gate applies.
+        hardware = {**status, "completion_recovery_scope": "manual"}
+        self.assertTrue(active_reboot_allowed(hardware))
+        self.assertFalse(active_reboot_allowed({**hardware, "observed_uptime": 2799}))
+        self.assertFalse(active_reboot_allowed({**hardware, "target_version_confirmed": False}))
 
     def test_conflict_remains_visible_despite_prior_success(self):
         display = completion_display({**self.status(), "c36e_conflict": True, "cleanup_confirmed": True})

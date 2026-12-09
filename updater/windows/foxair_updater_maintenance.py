@@ -22,7 +22,7 @@ import foxair_updater_operator_display as operator
 import foxair_updater_traffic as traffic
 from updater.common.adb_transport import AdbClient
 from updater.common.dtu_reboot import reboot_idle_dtu
-from updater.common.ota_completion_display import active_reboot_allowed, completion_actions_allowed, display_confirmation_allowed
+from updater.common.ota_completion_display import active_reboot_allowed, completion_actions_allowed, display_confirmation_allowed, manual_recovery_scope
 from updater.dtu_ota.client import DtuOtaClient
 from updater.common.phnix_modem_info import PhnixModemInfo
 from updater.common.phnix_service_restart import restart_phnix_iot_service
@@ -236,7 +236,7 @@ class MainWindow(traffic.MainWindow):
         row = QHBoxLayout()
         row.addWidget(self.phnix_restart_btn)
         self.modem_reboot_btn = QPushButton("LTE-Modem neu starten")
-        self.modem_reboot_btn.setToolTip("Im Update nur nach 45 Minuten mit bestaetigtem Mainboard-Abschluss und Versionsnachweis. Neue Recovery derzeit ausschliesslich im QEMU-Lab freigegeben.")
+        self.modem_reboot_btn.setToolTip("Im Update nur nach 45 Minuten mit bestaetigtem Mainboard-Abschluss und Versionsnachweis. Nur manuell; kein automatischer Neustart. Danach Zielversion am Display erneut bestaetigen.")
         self.modem_reboot_btn.clicked.connect(self._reboot_modem)
         row.addWidget(self.modem_reboot_btn)
         layout.insertLayout(insert_at, row)
@@ -277,7 +277,7 @@ class MainWindow(traffic.MainWindow):
                 return
         elif not completion_actions_allowed(status):
             return
-        if action == "recover-communication" and status.get("completion_recovery_scope") != "qemu-experimental":
+        if action == "recover-communication" and not manual_recovery_scope(status):
             return
         if self._defer_completion_click(lambda: self._completion_action(action, version)) or self.busy:
             return
@@ -289,10 +289,22 @@ class MainWindow(traffic.MainWindow):
         self.busy = True
         self._buttons()
 
+        # After an authorized LTE restart the pre-restart version evidence is
+        # void. A fresh display confirmation on the NEW boot is followed by the
+        # supervisor's own post-restart verification; it may stay guarded.
+        after_restart = (action == "confirm-display"
+                         and status.get("reason") == "reboot_verification_pending")
+
         def work():
             try:
                 client = DtuOtaClient(AdbClient(adb_path, env=env))
                 value = client.completion_action(action, run_id, version)
+                if after_restart:
+                    try:
+                        value = client.completion_action("reboot-complete", run_id)
+                    except Exception:
+                        # Still guarded on the DTU; show the retained status.
+                        value = client.status(run_id, reconcile=False)
                 self._completion_signals.done.emit(True, json.dumps(value))
             except Exception as error:
                 self._completion_signals.done.emit(False, str(error))
@@ -626,7 +638,7 @@ class MainWindow(traffic.MainWindow):
                 (not self.busy or getattr(self, "_passive_runner_poll", False))
                 and self._adb_ready() and display_confirmation_allowed(status)
             )
-            self.communication_recover_btn.setEnabled(allowed and status.get("completion_recovery_scope") == "qemu-experimental")
+            self.communication_recover_btn.setEnabled(allowed and manual_recovery_scope(status))
 
 
 def main():

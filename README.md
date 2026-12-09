@@ -191,7 +191,7 @@ Dazu gehören unter anderem:
 - kontrollierter Neustart des PHNIX-Dienstes bzw. des LTE-Modems unter **Erweitert**;
 - Wartung ausgewählter interner Statistikzähler.
 
-Der separate LTE-Modem-Neustart ist für den Leerlauf vorgesehen. Während eines unklaren oder aktiven OTA sind die experimentellen Recovery-Aktionen auf das QEMU-Lab beschränkt. Ein automatischer Modem-Neustart durch den Updater findet nicht statt.
+Der separate LTE-Modem-Neustart ist für den Leerlauf vorgesehen. Während eines unklaren OTA stehen die kontrollierte Kommunikations-Recovery und nach mindestens 45 Minuten der LTE-Neustart auf unterstützten DTUs nur als manuelle Aktionen zur Verfügung; danach ist die Zielversion am Display erneut zu bestätigen. Automatische Recovery und die Debugger-Versionsabfrage bleiben auf das QEMU-Lab beschränkt. Ein automatischer Modem-Neustart durch den Updater findet nicht statt.
 
 Für ein normales Update sollten diese Einstellungen unverändert bleiben.
 

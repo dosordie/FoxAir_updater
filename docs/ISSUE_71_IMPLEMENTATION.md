@@ -1,6 +1,6 @@
 # Issue 71 — Entwicklungsstand
 
-Branch `work/issue-71-ota-watchdog`, Stand 09.12.2026 (`0.5.4-dev.13`). Aufbauend auf `e4ca33e`.
+Branch `work/issue-71-ota-watchdog`, Stand 09.12.2026 (`0.5.4-dev.14`). Aufbauend auf `e4ca33e`.
 Kein Merge nach `main`, kein Release und keine Installation auf einer realen DTU.
 
 ## Freigabestand
@@ -626,3 +626,42 @@ Neustart/Hook-Anbindung). Der Absturz nach C36E 5 wird labseitig injiziert.
   der DTU erneut. V1.2-RAM-Diagnosen (`phnix_modem_info`, Statistik-Werkzeuge,
   Bedienanzeige) sind auf den V1.2-Hash beschränkt. Die verschobenen
   `app`-Offsets 0x20–0x48 können daher nicht versionsübergreifend greifen.
+
+## `0.5.4-dev.14`: manuelle Recovery auf unterstützter Hardware (09.12.2026)
+
+Für die Hardware-Abnahme sind die **manuellen** Abschlussaktionen auf echten,
+per SHA256 erkannten DTUs V1.0 und V1.2 freigegeben. Der Abschnitt
+„Freigabestand“ oben gilt insoweit nicht mehr.
+
+- **Supervisoren (beide; 3 Zeilen entfernt, 3 geändert/ergänzt, Rest Kommentare):** `request_cooperative_detach`,
+  `reboot-check` und `reboot-complete` verlangen nicht mehr
+  `completion_recovery_enabled`. Alle übrigen Prüfungen bleiben unverändert
+  (Paket-/Hook-/Dienst-Identität, Lock, Board-Erfolg C36E 5 + Step 12, keine
+  C36E-Konflikte, 45 Minuten, 60 s ohne GDB-Ereignis, hängender gdbserver als
+  Tracer, bestätigte Zielversion, Boot-ID, Diagnose sichern).
+- **Automatik bleibt QEMU-only:** Der Detach-Versuch nach 60 s Tracing-Stopp in
+  `observe_completion` ist jetzt explizit an `completion_recovery_enabled`
+  gebunden. Die C544-GDB-Versionsabfrage (`probe_target_version`, Inline-C544)
+  und die Step-6-Displayevidenz bleiben unverändert Lab-only.
+- **Scope:** neue Läufe melden `completion_recovery_scope=manual` (Hardware) bzw.
+  `qemu-experimental` (Lab). Ältere Läufe mit `unvalidated` behalten gesperrte
+  Aktionen.
+- **Kein Versionsnachweis über Bootwechsel:** `reboot-complete` übernahm bisher
+  off-lab den aus `status.json` geladenen Wert `target_version_confirmed` von vor
+  dem Neustart (die C544-Probe kehrte sofort zurück, ohne `version_evidence`).
+  Jetzt `probe_target_version || version_evidence`: nur eine C544-Beobachtung
+  oder Displaybestätigung **dieses** Boots zählt.
+- **Erneute Displaybestätigung nach Neustart:** Steht der Lauf auf
+  `reboot_verification_pending`, bestätigt die GUI die am Display abgelesene
+  Version auf dem neuen Boot und ruft danach `reboot-complete` erneut auf; die DTU
+  prüft wie zuvor. Bleibt etwas offen, bleibt der Lauf gesichert.
+- **GUI:** Recovery- und Neustart-Button gelten für Scope `manual` und
+  `qemu-experimental`; Tooltip und Release Notes angepasst.
+- **Tests:** neuer Shelltest (Bootwechsel: alte Bestätigung, falsche Version,
+  richtige Version auf neuem Boot), Tracing-Stopp ohne automatischen Interrupt auf
+  Hardware, 45-Minuten-Gate ohne Lab-Gate, GUI-Gate für Scope `manual`. Suite auf
+  Linux: 383 Tests OK.
+
+Nicht im Lab prüfbar: Der Hardware-Scope `manual` und der reale SIGINT an den
+DTU-GDB (im Lab übernimmt das der QEMU-Wrapper). Das ist Teil der
+Hardware-Abnahme.

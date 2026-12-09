@@ -740,8 +740,9 @@ uptime_seconds() {
 }
 
 completion_recovery_enabled() {
-    # Deliberately lab-only until the new GDB interrupt/detach paths have
-    # dynamic acceptance. A marker alone must not enable physical hardware.
+    # QEMU-only gate for the AUTOMATIC detach after a tracing stall and the
+    # experimental C544 GDB version probe. A marker alone must not enable
+    # physical hardware. Manual, user-requested actions do not use this gate.
     test -f /data/phnixIot4G.tls-lab || return 1
     candidate=$(single_service_pid) || return 1
     command=$(tr '\000' ' ' < "/proc/$candidate/cmdline" 2>/dev/null)
@@ -879,7 +880,6 @@ communication_cleanup_verified() {
 }
 
 request_cooperative_detach() {
-    completion_recovery_enabled || return 1
     completion_board_ready || return 1
     test "$(read_process_u8 "$SERVICE_PID" "$BOARD_OTA_STEP_ADDR")" = 12 || return 1
     debugger=$(cat "$HOOK_RUNTIME/gdb.pid" 2>/dev/null)
@@ -1004,7 +1004,6 @@ recover_communication_action() {
 
 reboot_check_action() {
     control_lock_or_exit 110
-    completion_recovery_enabled || exit 110
     completion_control_identity || exit 110
     runner_identity "$(cat "$PID_FILE")" "$RUN_ID" && exit 110
     load_status_state
@@ -1036,14 +1035,15 @@ reboot_check_action() {
 
 reboot_complete_action() {
     control_lock_or_exit 110
-    completion_recovery_enabled || exit 110
     completion_control_identity || exit 110
     load_status_state
     before=$(cat "$RUN_DIR/reboot-authorized.boot" 2>/dev/null)
     test -n "$before" && test "$(boot_fingerprint)" != "$before" || exit 110
     completion_board_ready || exit 110
     BOOT_ID=$(boot_fingerprint)
-    probe_target_version
+    # Fresh evidence only: off-lab the C544 probe is unavailable, so re-derive
+    # from this boot instead of keeping the pre-reboot status value.
+    probe_target_version || version_evidence
     if test "$TARGET_VERSION_CONFIRMED" = true && communication_cleanup_verified; then
         CLEANUP_CONFIRMED=true RECOVERY=completed
         terminal_result recovery-completed completed communication-restored 0 "" "Selected DTU rebooted; new boot, service, running board version and MQTT verified."
@@ -1163,7 +1163,7 @@ observe_completion() {
             # Snapshot BEFORE any lab-only detach attempt changes the picture.
             capture_debugger_forensics debugger_tracing_stalled
             version_evidence
-            request_cooperative_detach || true
+            completion_recovery_enabled && request_cooperative_detach || true
             log_event "cooperative detach not verified; preserving the debugger, service and OTA state for diagnostics"
             log_event "uptime=$MONO_NOW tracing stop pid=$SERVICE_PID tracer=$tracer_owner since=$TRACE_SINCE gdb_uptime=$LAST_GDB_UPTIME"
             printf '%s\n' debugger_tracing_stalled > "$RUN_DIR/completion-guard"
@@ -1221,6 +1221,9 @@ run_action() {
     MQTT_ISOLATION_REQUESTED=$ISOLATE_MQTT
     BOOT_ID=$(boot_fingerprint)
     STARTED_UPTIME=$(uptime_seconds)
+    # Manual recovery (user-requested detach, 45-min LTE restart) is offered on
+    # supported hardware; automatic and C544 GDB paths stay QEMU-only.
+    COMPLETION_RECOVERY_SCOPE=manual
     completion_recovery_enabled && COMPLETION_RECOVERY_SCOPE=qemu-experimental
     must_write_status running local-preparation false "" "DTU supervisor owns the prepared run."
     cp -p /data/phnixIot_device_OTA_INFO "$RUN_DIR/state/OTA_INFO" || terminal_result failed failed backup 80 backup_failed "Could not persist OTA_INFO backup."

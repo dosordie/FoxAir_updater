@@ -43,6 +43,16 @@ def completion_display(status):
     }
 
 
+# Runs whose supervisor offers the manual completion actions. "manual" is a
+# supported physical DTU (V1.0/V1.2); "qemu-experimental" is the isolated lab.
+# Older runs report "unvalidated" and keep these actions disabled.
+MANUAL_RECOVERY_SCOPES = frozenset({"manual", "qemu-experimental"})
+
+
+def manual_recovery_scope(status):
+    return status.get("completion_recovery_scope") in MANUAL_RECOVERY_SCOPES
+
+
 def active_reboot_allowed(status):
     """UI precondition only. The selected DTU rechecks live evidence atomically."""
     def integer(key):
@@ -53,7 +63,7 @@ def active_reboot_allowed(status):
     last = integer("last_gdb_uptime")
     length, offset = integer("length"), integer("offset")
     return bool(
-        status.get("completion_recovery_scope") == "qemu-experimental"
+        manual_recovery_scope(status)
         and status.get("run_id") and status.get("terminal") is False
         and status.get("recovery") == "required"
         and status.get("phase") == "recovery-required"
