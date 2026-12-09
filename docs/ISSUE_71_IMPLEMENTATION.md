@@ -1,9 +1,9 @@
 # Issue 71 — Entwicklungsstand
 
 Branch `work/issue-71-ota-watchdog`, Stand 09.12.2026 (`0.5.4-dev.14`). Aufbauend auf `e4ca33e`.
-Kein Merge nach `main`, kein Release und keine Installation auf einer realen DTU.
+Historischer Entwicklungsbericht; die Abschnitte unten dokumentieren den jeweiligen Stand. Die Freigabe für v0.5.4 ist im letzten Abschnitt festgehalten.
 
-## Freigabestand
+## Freigabestand vor dev.14 (historisch)
 
 Die C36E-Korrektur und die getrennte Mainboard-Erfolgsanzeige sind umgesetzt und
 lokal getestet. Frische C544-Beobachtung, kooperativer GDB-Detach und ein aktiver
@@ -665,3 +665,11 @@ per SHA256 erkannten DTUs V1.0 und V1.2 freigegeben. Der Abschnitt
 Nicht im Lab prüfbar: Der Hardware-Scope `manual` und der reale SIGINT an den
 DTU-GDB (im Lab übernimmt das der QEMU-Wrapper). Das ist Teil der
 Hardware-Abnahme.
+
+## Release-Freigabe v0.5.4 (09.12.2026)
+
+- Der Projektbetreiber meldet erfolgreiche abschließende Tests der Windows-Version auf echter Hardware und beauftragt das Stable-Release. Eine Aufschlüsselung einzelner Hardware-Recovery-Szenarien oder Rohlogs liegt hier nicht vor.
+- Getesteter Entwicklungsstand: `a168b3e4d079be31711b7c2b6342af95f2bd1360` (`0.5.4-dev.14`), CI [48262935730](https://github.com/dosordie/FoxAir_updater/actions/runs/48262935730) (8/8 Jobs), Windows-Build [48262935732](https://github.com/dosordie/FoxAir_updater/actions/runs/48262935732) erfolgreich.
+- Release enthält die manuelle Recovery für beide unterstützten DTU-Builds; alle bisherigen Sicherheitsbedingungen bleiben bestehen. Automatischer Detach bei festgefahrenem Abschluss, Step-6-Evidenz und experimentelle C544-Probe bleiben Lab-only.
+- V1.0-Crash-Resume und Absturz unmittelbar am Übertragungsende bleiben offene Forschungsfälle. Kein erfolgreicher Resume oder Recovery in diesen Sonderfällen wird behauptet.
+- Abschlusscommit ändert nur Dokumentation und Windows-Versionskennzeichnung. Keine Änderung der in dev.14 getesteten OTA- oder Recovery-Logik.

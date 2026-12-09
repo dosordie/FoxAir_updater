@@ -152,7 +152,7 @@ Seit v0.5.4 überwacht der Runner zusätzlich die Abschlussphase (15 Minuten nac
 
 ## Wartung
 
-Über **Erweitert** kann im Leerlauf neben dem PHNIX-Kommunikationsdienst auch das gesamte LTE-Modem separat neu gestartet werden (**LTE-Modem neu starten**). ADB und WarmLink können dabei vorübergehend offline sein. Während eines ungeklärten OTA sind die kontrollierte Kommunikations-Recovery und – nach mindestens 45 Minuten Gesamtupdatedauer – der LTE-Neustart für unterstützte DTUs V1.0/V1.2 nur manuell freigegeben; die DTU prüft alle Voraussetzungen erneut. Nach dem Neustart muss die Zielversion am Display erneut bestätigt werden. Keine automatische Recovery, kein automatischer LTE-Neustart; die Debugger-Versionsabfrage bleibt auf das QEMU-Lab beschränkt.
+Über **Erweitert** kann im Leerlauf neben dem PHNIX-Kommunikationsdienst auch das gesamte LTE-Modem separat neu gestartet werden (**LTE-Modem neu starten**). ADB und WarmLink können dabei vorübergehend offline sein. Während eines ungeklärten OTA sind die kontrollierte Kommunikations-Recovery und – nach mindestens 45 Minuten Gesamtupdatedauer – der LTE-Neustart für unterstützte DTUs V1.0/V1.2 nur manuell freigegeben; die DTU prüft alle Voraussetzungen erneut. Nach dem Neustart muss die Zielversion am Display erneut bestätigt werden. Keine automatische Recovery eines festgefahrenen Abschlusses, kein automatischer LTE-Neustart; die Debugger-Versionsabfrage bleibt auf das QEMU-Lab beschränkt.
 
 Unter **Erweitert** können ausgewählte persistente PHNIX-Statistikzähler geprüft und gezielt geändert werden:
 
