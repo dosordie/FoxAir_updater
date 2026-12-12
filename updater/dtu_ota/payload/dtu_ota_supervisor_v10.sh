@@ -23,11 +23,14 @@ DTU_STA_ADDR=1216906
 BOARD_OTA_STEP_ADDR=1217276
 UART_SEND_FLAG_ADDR=657192
 # v0.5.5 passive board identity (C544 handler fields, otaDeviceInfo+0x235/+0x23E).
-# V1.0 ota_info/app idle-flag addresses are not yet confirmed by the RE; the
-# V1.0 worker additionally needs a connected MQTT session (RE 14.2, 0x1CFDC).
+# Idle flags (FoxAir_private b66ee20): ota_info is separate from sys_para in
+# V1.0 (base 0x1292E4) and the app layout is shifted against V1.2, so these are
+# the V1.0 equivalents of the V1.2 set: ota_info[0x00]/[0x0A]/[0x16] and
+# "board transfer active" app+3 (0x129183; V1.2 app+1).
+# The V1.0 worker additionally needs a connected MQTT session (RE 14.2, 0x1CFDC).
 BOARD_SW_CODE_ADDR=658557
 BOARD_SW_VERSION_ADDR=658566
-OTA_IDLE_FLAG_ADDRS=
+OTA_IDLE_FLAG_ADDRS="1217252 1217262 1217274 1216899"
 REQUIRE_MQTT_READY=true
 SHELL_BIN=/system/bin/sh
 test -x "$SHELL_BIN" || SHELL_BIN=/bin/sh
