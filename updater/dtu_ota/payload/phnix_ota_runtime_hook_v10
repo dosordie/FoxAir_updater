@@ -567,6 +567,11 @@ break *0x18db8
 break *0x18e48
 break *0x1d40c
 break *0x1d148
+if \$board_success_seen == 1
+  clear *0x1b434
+  shell touch $STATE_DIR/c36e-breakpoint-cleared
+  printf "PHNIX c36e breakpoint cleared after status 5\n"
+end
 $LAB_C544_INIT
 while \$local_ota_active == 1
 $LAB_C544_ARM
@@ -590,6 +595,15 @@ $LAB_C544_ARM
     end
     if *(unsigned char *)(\$r0+1) == 0x63
       eval "shell echo '%u %u' >> $STATUS.c36e", *(unsigned char *)(\$r0+3), *(unsigned char *)0x1292fc
+    end
+    # v0.5.5 Variante B: C36E 5 comes only from the new, self-checked board
+    # firmware; afterwards the board repeats identical status 5 frames only
+    # (RE d30daa3 section 13). Remove the C36E breakpoint BEFORE resuming so
+    # gdbserver never has to step the uart485 thread over it (Issue #71).
+    if \$board_success_seen == 1
+      clear *0x1b434
+      shell touch $STATE_DIR/c36e-breakpoint-cleared
+      printf "PHNIX c36e breakpoint cleared after status 5\n"
     end
   end
   if \$pc == 0x1c898

@@ -34,4 +34,5 @@ class V10PayloadTests(unittest.TestCase):
 # and the hook exit proof (record_hook_exit) used by late classify finalization.
 # 2026-12-12: opt-in research GDB remote-protocol log (gdb_remote_log_args); no
 # change without /data/foxair_ota_runner/gdb-remote-log.enable.
-V12_HOOK_SHA256 = "218f086e146e7ce378423a94da8a71fa54b3b2020ee4beed0e4b4f9ae332f157"
+# v0.5.5: Variante B, C36E breakpoint cleared after status 5 before resuming.
+V12_HOOK_SHA256 = "4c2ea4602e8bc14f2310f0424ce5b19b9604230dcdfb4272f16cea99d99411f1"
