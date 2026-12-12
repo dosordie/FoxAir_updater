@@ -21,6 +21,12 @@ DTU_RUN_STEP_ADDR=624899
 DTU_STA_ADDR=624900
 BOARD_OTA_STEP_ADDR=625300
 UART_SEND_FLAG_ADDR=602332
+# v0.5.5 passive board identity (C544 handler fields, otaDeviceInfo+0x235/+0x23E)
+# and OTA idle flags ota_info[0]/[0x0A]/[0x16], app[1] (V1.2 ELF symbols).
+BOARD_SW_CODE_ADDR=603617
+BOARD_SW_VERSION_ADDR=603626
+OTA_IDLE_FLAG_ADDRS="625276 625286 625298 624893"
+REQUIRE_MQTT_READY=false
 SHELL_BIN=/system/bin/sh
 test -x "$SHELL_BIN" || SHELL_BIN=/bin/sh
 
@@ -103,12 +109,17 @@ BOARD_SUCCESS_REPORTED=false BOARD_SUCCESS_REPORT_STEP=0 TARGET_VERSION_CONFIRME
 C36E_CONFLICT=false C36E_LAST_BOARD_STEP=0
 COMPLETION_RECOVERY_SCOPE=unvalidated
 STORED_HOOK_PID=0 STORED_SERVICE_PID=0 SERVICE_IDENTITY=
+MAINBOARD_EVIDENCE=none MAINBOARD_VERSION_SOURCE= DTU_RESTART_ALLOWED=false DTU_OPERATION_RESTORED=false
 
 load_status_state() {
     test -r "$STATUS" || return 0
     v=$(status_number hook_pid); test -n "$v" && HOOK_PID=$v STORED_HOOK_PID=$v
     v=$(status_number service_pid); test -n "$v" && STORED_SERVICE_PID=$v
     v=$(status_string service_identity); test -n "$v" && SERVICE_IDENTITY=$v
+    v=$(status_string mainboard_evidence); test -n "$v" && MAINBOARD_EVIDENCE=$v
+    v=$(status_string mainboard_version_source); test -n "$v" && MAINBOARD_VERSION_SOURCE=$v
+    v=$(status_bool dtu_restart_allowed); test -n "$v" && DTU_RESTART_ALLOWED=$v
+    v=$(status_bool dtu_operation_restored); test -n "$v" && DTU_OPERATION_RESTORED=$v
     v=$(status_bool board_success_reported); test -n "$v" && BOARD_SUCCESS_REPORTED=$v
     v=$(status_number board_success_report_step); test -n "$v" && BOARD_SUCCESS_REPORT_STEP=$v
     v=$(status_bool board_success_confirmed); test -n "$v" && BOARD_SUCCESS_CONFIRMED=$v
@@ -163,15 +174,19 @@ write_status() {
     test "$STARTED_AT" != 0 || STARTED_AT=$now
     tmp=$STATUS.tmp.$$
     case "$SERVICE_PID" in ''|*[!0-9]*) SERVICE_PID=0 ;; esac
-    case "$SERVICE_IDENTITY" in "$SERVICE_PID":*) ;; *) SERVICE_IDENTITY=$(process_identity "$SERVICE_PID") ;; esac
-    printf '{"schema":"%s","run_id":"%s","state":"%s","phase":"%s","terminal":%s,"progress":%s,"offset":%s,"length":%s,"transfer_started":%s,"original_service_authoritative":%s,"abort_allowed":%s,"recovery":"%s","recovery_attempts":%s,"resume_baseline_offset":%s,"recovery_deadline_at":%s,"reason":"%s","detail":"%s","result_type":"%s","runner_pid":%s,"hook_pid":%s,"service_pid":%s,"started_at":%s,"last_activity_at":%s,"updated_at":%s,"package_sha256":"%s","firmware_sha256":"%s","board_ota_step":%s,"c36e_seen":%s,"c36e_status":%s,"c36e_initial_status":%s,"c36e_last_status":%s,"c36e_event_count":%s,"c36e_duplicate_count":%s,"c350_sent":%s,"c357_sent":%s,"c5a8_sent":%s,"state_restored":%s,"service_restart_requested":%s,"service_restart_verified":%s,"mqtt_isolation_requested":%s,"mqtt_isolated":%s,"boot_id":"%s","heartbeat_uptime":%s,"last_transfer_uptime":%s,"last_ota_uptime":%s,"last_gdb_uptime":%s,"completion_started_uptime":%s,"tracing_stop_since_uptime":%s,"board_success_confirmed":%s,"cleanup_confirmed":%s,"board_success_reported":%s,"board_success_report_step":%s,"target_version_confirmed":%s,"c36e_conflict":%s,"target_version_source":"%s","started_uptime":%s,"gdb_event_count":%s,"completion_recovery_scope":"%s","display_evidence_only_supported":true,"service_identity":"%s"}\n' \
+    # classify refreshes evidence of a stopped run: never invent an identity
+    # for the run's service from whatever process now owns that PID.
+    if test "${IDENTITY_FROZEN:-false}" != true; then
+        case "$SERVICE_IDENTITY" in "$SERVICE_PID":*) ;; *) SERVICE_IDENTITY=$(process_identity "$SERVICE_PID") ;; esac
+    fi
+    printf '{"schema":"%s","run_id":"%s","state":"%s","phase":"%s","terminal":%s,"progress":%s,"offset":%s,"length":%s,"transfer_started":%s,"original_service_authoritative":%s,"abort_allowed":%s,"recovery":"%s","recovery_attempts":%s,"resume_baseline_offset":%s,"recovery_deadline_at":%s,"reason":"%s","detail":"%s","result_type":"%s","runner_pid":%s,"hook_pid":%s,"service_pid":%s,"started_at":%s,"last_activity_at":%s,"updated_at":%s,"package_sha256":"%s","firmware_sha256":"%s","board_ota_step":%s,"c36e_seen":%s,"c36e_status":%s,"c36e_initial_status":%s,"c36e_last_status":%s,"c36e_event_count":%s,"c36e_duplicate_count":%s,"c350_sent":%s,"c357_sent":%s,"c5a8_sent":%s,"state_restored":%s,"service_restart_requested":%s,"service_restart_verified":%s,"mqtt_isolation_requested":%s,"mqtt_isolated":%s,"boot_id":"%s","heartbeat_uptime":%s,"last_transfer_uptime":%s,"last_ota_uptime":%s,"last_gdb_uptime":%s,"completion_started_uptime":%s,"tracing_stop_since_uptime":%s,"board_success_confirmed":%s,"cleanup_confirmed":%s,"board_success_reported":%s,"board_success_report_step":%s,"target_version_confirmed":%s,"c36e_conflict":%s,"target_version_source":"%s","started_uptime":%s,"gdb_event_count":%s,"completion_recovery_scope":"%s","display_evidence_only_supported":true,"service_identity":"%s","mainboard_evidence":"%s","mainboard_version_source":"%s","dtu_restart_allowed":%s,"dtu_operation_restored":%s}\n' \
         "$SCHEMA" "$RUN_ID" "$state" "$phase" "$terminal" "$PROGRESS" "$OFFSET" "$LENGTH" \
         "$TRANSFER_STARTED" "$ORIGINAL_AUTH" "$ABORT_ALLOWED" "$RECOVERY" "$RECOVERY_ATTEMPTS" "$RESUME_BASELINE_OFFSET" "$RECOVERY_DEADLINE_AT" \
         "$(json_escape "$reason")" "$(json_escape "$detail")" "$RESULT_TYPE" "$$" "$HOOK_PID" "$SERVICE_PID" \
         "$STARTED_AT" "$now" "$now" "$PACKAGE_SHA" "$FIRMWARE_SHA" "$BOARD_STEP" "$C36E_SEEN" "$C36E_STATUS" \
         "$C36E_INITIAL_STATUS" "$C36E_LAST_STATUS" "$C36E_EVENT_COUNT" "$C36E_DUPLICATE_COUNT" "$C350_SENT" "$C357_SENT" "$C5A8_SENT" "$STATE_RESTORED" \
         "$SERVICE_RESTART_REQUESTED" "$SERVICE_RESTART_VERIFIED" "$MQTT_ISOLATION_REQUESTED" "$MQTT_ISOLATED" \
-        "$(json_escape "$BOOT_ID")" "${MONO_NOW:-0}" "${LAST_TRANSFER_UPTIME:-0}" "${LAST_OTA_UPTIME:-0}" "${LAST_GDB_UPTIME:-0}" "${FINALIZE_SINCE:-0}" "${TRACE_SINCE:-0}" "${BOARD_SUCCESS_CONFIRMED:-false}" "${CLEANUP_CONFIRMED:-false}" "${BOARD_SUCCESS_REPORTED:-false}" "${BOARD_SUCCESS_REPORT_STEP:-0}" "${TARGET_VERSION_CONFIRMED:-false}" "${C36E_CONFLICT:-false}" "${TARGET_VERSION_SOURCE:-}" "${STARTED_UPTIME:-0}" "${GDB_EVENT_COUNT:-0}" "$COMPLETION_RECOVERY_SCOPE" "$SERVICE_IDENTITY" > "$tmp" || return 1
+        "$(json_escape "$BOOT_ID")" "${MONO_NOW:-0}" "${LAST_TRANSFER_UPTIME:-0}" "${LAST_OTA_UPTIME:-0}" "${LAST_GDB_UPTIME:-0}" "${FINALIZE_SINCE:-0}" "${TRACE_SINCE:-0}" "${BOARD_SUCCESS_CONFIRMED:-false}" "${CLEANUP_CONFIRMED:-false}" "${BOARD_SUCCESS_REPORTED:-false}" "${BOARD_SUCCESS_REPORT_STEP:-0}" "${TARGET_VERSION_CONFIRMED:-false}" "${C36E_CONFLICT:-false}" "${TARGET_VERSION_SOURCE:-}" "${STARTED_UPTIME:-0}" "${GDB_EVENT_COUNT:-0}" "$COMPLETION_RECOVERY_SCOPE" "$SERVICE_IDENTITY" "$MAINBOARD_EVIDENCE" "$MAINBOARD_VERSION_SOURCE" "$DTU_RESTART_ALLOWED" "$DTU_OPERATION_RESTORED" > "$tmp" || return 1
     mv "$tmp" "$STATUS" || return 1
 }
 
@@ -188,6 +203,7 @@ must_write_status() {
 
 terminal_result() {
     RESULT_TYPE=$1 state=$2 phase=$3 rc=$4 reason=$5 detail=$6
+    assess_mainboard_evidence 2>/dev/null || true
     must_write_status "$state" "$phase" true "$reason" "$detail"
     cp "$STATUS" "$RESULT.tmp.$$" 2>/dev/null && mv "$RESULT.tmp.$$" "$RESULT" 2>/dev/null || persistence_failure
     log_event "terminal result=$RESULT_TYPE phase=$phase reason=$reason"
@@ -199,6 +215,7 @@ terminal_result() {
 guarded_result() {
     RESULT_TYPE=$1 phase=$2 rc=$3 reason=$4 detail=$5
     RECOVERY=required ABORT_ALLOWED=false
+    assess_mainboard_evidence 2>/dev/null || true
     must_write_status running "$phase" false "$reason" "$detail"
     log_event "guarded result=$RESULT_TYPE phase=$phase reason=$reason; lock and HTTP retained"
     exit "$rc"
@@ -314,7 +331,9 @@ wait_for_service_ready() {
         dtu_sta=$2
         board_step=$3
         uart_flag=$4
-        if test "$run_step" = 11 && test "$dtu_sta" = 4 && test "$board_step" = 12 && test "$uart_flag" = 0; then
+        if test "$run_step" = 11 && test "$dtu_sta" = 4 && test "$board_step" = 12 && test "$uart_flag" = 0 &&
+           service_idle_flags_ok "$current" &&
+           { test "$REQUIRE_MQTT_READY" != true || test -f /data/phnixIot4G.tls-lab || service_mqtt_connected "$current"; }; then
             stable=$((stable + 1))
             if test "$stable" -ge 2; then
                 return 0
@@ -435,6 +454,7 @@ load_package() {
     test -r /data/phnixIot_device_OTA_INFO && test -w /data/phnixIot_device_OTA_INFO || return 70
     test -r /data/phnixIot_device_statisic && test -w /data/phnixIot_device_statisic || return 71
     for marker in run.active transfer-started original-service-owns; do test ! -e "$HOOK_RUNTIME/$marker" || return 72; done
+    readiness_preflight || return $?
     free_k=$(df -k "$RUN_DIR" 2>/dev/null | awk 'NR==2 {print $4}')
     case "$free_k" in ''|*[!0-9]*) return 73 ;; esac
     required=$((FIRMWARE_SIZE * 2 + MARGIN))
@@ -770,11 +790,11 @@ version_evidence() {
     expected_wire=$(json_string wire_version)
     expected_code=$(json_string software_code)
     test -n "$expected_wire" && test -n "$expected_code" || return 1
-    if test -r "$RUN_DIR/display-version.confirm"; then
-        read -r confirmed_wire confirmed_boot < "$RUN_DIR/display-version.confirm"
-        if test "$confirmed_wire" = "$expected_wire" && test "$confirmed_boot" = "$current_boot"; then
-            TARGET_VERSION_CONFIRMED=true TARGET_VERSION_SOURCE=display
-        fi
+    if display_target_confirmed; then
+        TARGET_VERSION_CONFIRMED=true TARGET_VERSION_SOURCE=display
+    fi
+    if ram_source=$(ram_target_identity); then
+        TARGET_VERSION_CONFIRMED=true TARGET_VERSION_SOURCE=$ram_source
     fi
     INLINE_VERSION_CURRENT=false
     version_conflict=false
@@ -861,8 +881,9 @@ communication_cleanup_verified() {
     test ! -e "$HOOK_RUNTIME/run.active" || return 1
     mqtt_guard_active && return 1
     watchdogs=$(cat "$HOOK_RUNTIME/watchdogs.pids" 2>/dev/null)
-    if test -z "$watchdogs" && test -f "$RUN_DIR/reboot-authorized.boot" &&
-       test "$(cat "$RUN_DIR/reboot-authorized.boot")" != "$(boot_fingerprint)"; then
+    if test -z "$watchdogs" && { { test -f "$RUN_DIR/reboot-authorized.boot" &&
+       test "$(cat "$RUN_DIR/reboot-authorized.boot")" != "$(boot_fingerprint)"; } ||
+       { test -n "$BOOT_ID" && test "$BOOT_ID" != "$(boot_fingerprint)"; }; }; then
         watchdogs=$(ps | awk '$4 == "{helloworld}" {print $1}')
         if test ! -f /data/phnixIot4G.tls-lab; then
             set -- $watchdogs
@@ -910,7 +931,7 @@ request_cooperative_detach() {
     deadline=$(( $(uptime_seconds) + 30 ))
     while test "$(uptime_seconds)" -lt "$deadline"; do
         if test -f "$HOOK_RUNTIME/communication-detached" && communication_cleanup_verified; then
-            CLEANUP_CONFIRMED=true RECOVERY=completed
+            CLEANUP_CONFIRMED=true RECOVERY=completed DTU_OPERATION_RESTORED=true
             probe_target_version
             communication_cleanup_verified || guarded_result recovery-required recovery-required 110 detach_unconfirmed "Fresh version observation did not leave verified communication. State retained."
             terminal_result recovery-completed completed communication-restored 0 "" "Mainboard success retained; communication restored by verified debugger detach. Check target_version_confirmed separately."
@@ -970,25 +991,32 @@ display_confirmation_ready() {
 }
 
 confirm_display_action() {
+    # Display input is the FALLBACK version source (v0.5.5). It records an
+    # observation bound to this run; it never grants detach, reboot or cleanup.
     control_lock_or_exit 110
     test "$#" = 3 || exit 110
     wire=$3
     case "$wire" in [0-9][0-9][0-9][0-9]) ;; *) exit 110 ;; esac
-    completion_control_identity || exit 110
+    run_binding_identity || exit 110
     load_status_state
-    display_confirmation_ready || exit 110
+    test "$(status_bool terminal)" = false || exit 110
+    assess_mainboard_evidence
+    case "$MAINBOARD_EVIDENCE" in
+        c36e5|c36e5-version) ;;
+        *) completion_control_identity && display_confirmation_ready || exit 110 ;;
+    esac
     test "$wire" = "$(json_string wire_version)" || exit 110
-    test "$(status_string boot_id)" = "$(boot_fingerprint)" || exit 110
-    printf '%s %s\n' "$wire" "$(boot_fingerprint)" > "$RUN_DIR/display-version.confirm.tmp.$$" || exit 110
+    printf '%s run:%s\n' "$wire" "$RUN_ID" > "$RUN_DIR/display-version.confirm.tmp.$$" || exit 110
     mv "$RUN_DIR/display-version.confirm.tmp.$$" "$RUN_DIR/display-version.confirm" || exit 110
     if runner_identity "$(cat "$PID_FILE")" "$RUN_ID"; then exit 0; fi
     version_evidence
-    if test "$BOARD_STEP" = 6; then
+    SERVICE_PID=$STORED_SERVICE_PID
+    if test "$BOARD_STEP" = 6 && test "$MAINBOARD_EVIDENCE" != c36e5; then
         # The existing guard and its reason remain in force. This is evidence,
         # not authorization. Do not drop the OTA lock or alter the service.
-        must_write_status running recovery-required false "$(status_string reason)" "Display observation recorded; internal board completion and communication recovery remain unconfirmed."
+        must_write_status running "$(status_string phase)" false "$(status_string reason)" "Display observation recorded; internal board completion and communication recovery remain unconfirmed."
     else
-        must_write_status running recovery-required false version_confirmed "Running target version explicitly confirmed at the display. Communication recovery remains pending."
+        must_write_status running "$(status_string phase)" false version_confirmed "Running target version confirmed at the display (fallback). DTU operation is reported separately."
     fi
 }
 
@@ -1003,52 +1031,50 @@ recover_communication_action() {
 }
 
 reboot_check_action() {
+    # v0.5.5: a valid, run-bound C36E 5 (or the qualified C544 substitute)
+    # allows a DTU restart at once: the new board firmware sent it after its
+    # self-check, the promotion runs without the DTU (RE d30daa3/76731be).
+    # Without such evidence there is no restart path here at all.
     control_lock_or_exit 110
-    completion_control_identity || exit 110
-    runner_identity "$(cat "$PID_FILE")" "$RUN_ID" && exit 110
+    run_binding_identity || exit 110
+    runner_identity "$(cat "$PID_FILE" 2>/dev/null)" "$RUN_ID" && exit 110
     load_status_state
-    completion_board_ready || exit 110
-    version_evidence
-    test "$TARGET_VERSION_CONFIRMED" = true || exit 110
+    test "$(status_bool terminal)" = false || exit 110
     test "$(status_string recovery)" = required || exit 110
-    test "$(status_string phase)" = recovery-required || exit 110
-    started=$(status_number started_uptime)
-    case "$started" in ''|0|*[!0-9]*) exit 110 ;; esac
+    case "$(status_string phase)" in recovery-required|runner-lost) ;; *) exit 110 ;; esac
+    test -n "$BOOT_ID" && test "$BOOT_ID" = "$(boot_fingerprint)" || exit 110
+    assess_mainboard_evidence
+    test "$DTU_RESTART_ALLOWED" = true || exit 110
     now=$(uptime_seconds)
-    test "$(status_string boot_id)" = "$(boot_fingerprint)" || exit 110
-    test "$((now - started))" -ge 2700 || exit 110
-    test "$(read_process_u8 "$SERVICE_PID" "$BOARD_OTA_STEP_ADDR")" = 12 || exit 110
     last=$(status_number last_gdb_uptime)
-    case "$last" in ''|*[!0-9]*) exit 110 ;; esac
+    case "$now:$last" in *[!0-9:]*|:*|*:) exit 110 ;; esac
     test "$((now - last))" -ge 60 || exit 110
-    tracer=$(cat "$HOOK_RUNTIME/gdbserver.pid" 2>/dev/null)
-    case "$tracer" in ''|*[!0-9]*) exit 110 ;; esac
-    test "$(awk '/^State:/ {s=$2} /^TracerPid:/ {t=$2} END {print s,t}' "/proc/$SERVICE_PID/status")" = "t $tracer" || exit 110
-    tracer_cmd=$(tr '\000' ' ' < "/proc/$tracer/cmdline" 2>/dev/null)
-    case "$tracer_cmd" in *gdbserver*"--attach 127.0.0.1:12345 $SERVICE_PID"*) ;; *) exit 110 ;; esac
     save_completion_diagnostics || exit 110
     test "$(wc -l < "$HOOK_STATUS.c36e" | tr -d ' ')" = "$(status_number c36e_event_count)" || exit 110
-    test "$(wc -l < "$HOOK_STATUS.gdb-events" | tr -d ' ')" = "$(status_number gdb_event_count)" || exit 110
+    test "$(wc -l < "$HOOK_STATUS.gdb-events" 2>/dev/null | tr -d ' ')" = "$(status_number gdb_event_count)" || exit 110
+    log_event "reboot authorized evidence=$MAINBOARD_EVIDENCE source=${MAINBOARD_VERSION_SOURCE:-none}"
     printf '%s\n' "$(boot_fingerprint)" > "$RUN_DIR/reboot-authorized.boot"
     echo FOXAIR_ACTIVE_REBOOT_ALLOWED
 }
 
 reboot_complete_action() {
+    # After ANY DTU restart (authorized or not): the original service is a
+    # new, untraced process. Mainboard success needs C36E 5 + target version
+    # or the C544 substitute; DTU operation is recorded separately and does
+    # not hold the mainboard lock (v0.5.5).
     control_lock_or_exit 110
-    completion_control_identity || exit 110
+    run_binding_identity || exit 110
+    runner_identity "$(cat "$PID_FILE" 2>/dev/null)" "$RUN_ID" && exit 110
     load_status_state
-    before=$(cat "$RUN_DIR/reboot-authorized.boot" 2>/dev/null)
-    test -n "$before" && test "$(boot_fingerprint)" != "$before" || exit 110
-    completion_board_ready || exit 110
-    BOOT_ID=$(boot_fingerprint)
-    # Fresh evidence only: off-lab the C544 probe is unavailable, so re-derive
-    # from this boot instead of keeping the pre-reboot status value.
-    probe_target_version || version_evidence
-    if test "$TARGET_VERSION_CONFIRMED" = true && communication_cleanup_verified; then
-        CLEANUP_CONFIRMED=true RECOVERY=completed
-        terminal_result recovery-completed completed communication-restored 0 "" "Selected DTU rebooted; new boot, service, running board version and MQTT verified."
-    fi
-    guarded_result recovery-required recovery-required 110 reboot_verification_pending "DTU reboot detected; fresh target-version or communication verification is still pending. State retained."
+    test "$(status_bool terminal)" = false || exit 110
+    test -n "$BOOT_ID" && test "$(boot_fingerprint)" != "$BOOT_ID" || exit 110
+    assess_mainboard_evidence
+    mainboard_confirmed || guarded_result recovery-required "$(status_string phase)" 110 mainboard_version_pending "DTU restarted; target version not yet readable from the original service (C544 can take about a minute). State retained."
+    SERVICE_PID=$(single_service_pid) || SERVICE_PID=0
+    if communication_cleanup_verified; then DTU_OPERATION_RESTORED=true CLEANUP_CONFIRMED=true; else DTU_OPERATION_RESTORED=false; fi
+    TARGET_VERSION_CONFIRMED=true TARGET_VERSION_SOURCE=$MAINBOARD_VERSION_SOURCE
+    BOARD_SUCCESS_CONFIRMED=true RECOVERY=completed PROGRESS=100
+    terminal_result mainboard-success completed mainboard-success 0 "" "Mainboard success confirmed ($MAINBOARD_EVIDENCE, version source $MAINBOARD_VERSION_SOURCE). DTU operation restored: $DTU_OPERATION_RESTORED."
 }
 
 
@@ -1268,6 +1294,7 @@ run_action() {
     case "$ready_rc" in
         0)
             must_write_status running service-ready false "" "Local phnixIot4G state (run step 11, DTU state 4, board step 12 and idle UART send flag) was confirmed twice consecutively before hook start."
+            record_board_identity_start "$SERVICE_PID"
             ;;
         2)
             terminal_result failed failed service-ready-wait 83 service_unstable_before_hook "Original service PID changed, became ambiguous or was traced while waiting for local readiness; no hook or OTA action was started."
@@ -1381,7 +1408,7 @@ run_action() {
                     fi
                     probe_target_version
                     communication_cleanup_verified false || guarded_result recovery-required recovery-required 99 communication_unconfirmed "Board success confirmed; communication after version observation could not be verified."
-                    CLEANUP_CONFIRMED=true
+                    CLEANUP_CONFIRMED=true DTU_OPERATION_RESTORED=true
                     stop_http
                     PROGRESS=100
                     terminal_result success completed success 0 "" "Mainboard success, final step 12 and debugger detach were confirmed."
@@ -1625,9 +1652,12 @@ classify_action() {
             MONO_NOW=$(uptime_seconds)
             # Keep the run's own service PID/identity; a restarted service must
             # stay detectable and must never be read as the original process.
-            SERVICE_PID=$STORED_SERVICE_PID
+            SERVICE_PID=$STORED_SERVICE_PID IDENTITY_FROZEN=true
             observe_board_events
-            if test "$C36E_EVENT_COUNT" != "$previous_count" || test "$C36E_CONFLICT" != "$previous_conflict"; then
+            previous_evidence=$MAINBOARD_EVIDENCE:$MAINBOARD_VERSION_SOURCE
+            assess_mainboard_evidence
+            if test "$C36E_EVENT_COUNT" != "$previous_count" || test "$C36E_CONFLICT" != "$previous_conflict" ||
+               test "$MAINBOARD_EVIDENCE:$MAINBOARD_VERSION_SOURCE" != "$previous_evidence"; then
                 must_write_status running recovery-required false completion_evidence_updated "Late board evidence recorded; LTE cleanup remains unconfirmed and the lock is retained."
             fi
             if test -f "$RUN_DIR/completion-guard" && late_hook_completion_verified; then
@@ -1640,6 +1670,7 @@ classify_action() {
         loss_detail="Runner process disappeared during the same DTU boot."
     fi
     RECOVERY=required ABORT_ALLOWED=false RESULT_TYPE=$loss_phase
+    assess_mainboard_evidence
     if test "$TRANSFER_STARTED" = true || test "$ORIGINAL_AUTH" = true; then
         must_write_status running "$loss_phase" false "$loss_reason" "$loss_detail After authority handoff lock and HTTP remain retained; no automatic restore is attempted."
         exit 0
@@ -1669,7 +1700,7 @@ cleanup_action() {
     test "$(status_bool terminal)" = true || { echo "ERROR: run is not terminal" >&2; exit 100; }
     test -f "$RUN_DIR/acknowledged" || { echo "ERROR: run is not acknowledged" >&2; exit 101; }
     type=$(status_string result_type)
-    case "$type" in success|same-version|recovery-completed|aborted-before-transfer) ;; *) echo "ERROR: diagnostics retained for result $type" >&2; exit 102 ;; esac
+    case "$type" in success|mainboard-success|same-version|recovery-completed|aborted-before-transfer) ;; *) echo "ERROR: diagnostics retained for result $type" >&2; exit 102 ;; esac
     pid=$(cat "$PID_FILE" 2>/dev/null || true)
     runner_identity "$pid" "$RUN_ID" && { echo "ERROR: runner still active" >&2; exit 103; }
     if test -d "$LOCK" && test "$(cat "$LOCK/run_id" 2>/dev/null)" = "$RUN_ID"; then
@@ -1681,6 +1712,271 @@ cleanup_action() {
         rm -f "$BASE/last_run_id"
     fi
     rm -rf "$RUN_DIR"
+}
+
+# ---- v0.5.5: graded mainboard evidence, passive C544 identity, readiness ----
+# Mainboard success, DTU operation and readiness for the next update are
+# separate states (RE FoxAir_private 76731be section 14). Everything here is
+# read-only: process memory is only read, OTA_INFO is never written.
+
+hex_of() { printf '%s' "$1" | od -An -v -tx1 | tr -d ' \r\n'; }
+
+board_identity_hex() {
+    # Fields written only by board_softcode_ver_handle (C544); .bss, zero at
+    # process start. Prints "<code-hex>:<version-hex>" for "NNNNNNNN\0" and
+    # "Vx.y\0", fails for empty or unreadable values.
+    bi_pid=$1
+    case "$bi_pid" in ''|0|*[!0-9]*) return 1 ;; esac
+    bi_code=$(dd if="/proc/$bi_pid/mem" bs=1 skip="$BOARD_SW_CODE_ADDR" count=9 2>/dev/null | od -An -v -tx1 2>/dev/null | tr -d ' \r\n')
+    bi_ver=$(dd if="/proc/$bi_pid/mem" bs=1 skip="$BOARD_SW_VERSION_ADDR" count=5 2>/dev/null | od -An -v -tx1 2>/dev/null | tr -d ' \r\n')
+    printf '%s\n' "$bi_code" | grep -Eq '^(3[0-9]|4[1-9a-f]|5[0-9a]){8}00$' || return 1
+    printf '%s\n' "$bi_ver" | grep -Eq '^563[0-9]2e3[0-9]00$' || return 1
+    printf '%s:%s\n' "$bi_code" "$bi_ver"
+}
+
+wire_to_display_hex() {
+    case "$1" in 00[0-9][0-9]) ;; *) return 1 ;; esac
+    printf '%s00\n' "$(hex_of "V$(printf '%s' "$1" | cut -c3).$(printf '%s' "$1" | cut -c4)")"
+}
+
+expected_identity_hex() {
+    ei_code=$(json_string software_code)
+    case "$ei_code" in ????????) ;; *) return 1 ;; esac
+    ei_ver=$(wire_to_display_hex "$(json_string wire_version)") || return 1
+    printf '%s00:%s\n' "$(hex_of "$ei_code")" "$ei_ver"
+}
+
+process_start_uptime() {
+    # /proc/PID/stat field 22 is in USER_HZ (100 on ARM Linux).
+    ps_ticks=$(awk '{print $22}' "/proc/$1/stat" 2>/dev/null)
+    case "$ps_ticks" in ''|*[!0-9]*) return 1 ;; esac
+    echo $((ps_ticks / 100))
+}
+
+record_board_identity_start() {
+    rb_hex=$(board_identity_hex "$1") || rb_hex=
+    printf '%s %s\n' "$(process_identity "$1")" "$rb_hex" > "$RUN_DIR/board-identity.start" 2>/dev/null || true
+    log_event "board identity at start pid=$1 ram=${rb_hex:-unknown}"
+}
+
+ram_target_identity() {
+    # Prints the freshness source when the CURRENT original process holds
+    # the target identity and that value must postdate the transfer end:
+    # a process started after the transfer end (new boot or later start)
+    # can only hold a value from a C544 it processed itself (RE 13.2/13.3).
+    rt_expected=$(expected_identity_hex) || return 1
+    rt_pid=$(single_service_pid) || return 1
+    test "$(sha256sum "$SERVICE" 2>/dev/null | awk '{print toupper($1)}')" = "$EXPECTED_SERVICE_FIXED" || return 1
+    rt_actual=$(board_identity_hex "$rt_pid") || return 1
+    test "$rt_actual" = "$rt_expected" || return 1
+    if test -n "$BOOT_ID" && test "$(boot_fingerprint)" != "$BOOT_ID"; then
+        echo ram-new-boot
+        return 0
+    fi
+    rt_started=$(process_start_uptime "$rt_pid") || return 1
+    rt_end=${LAST_TRANSFER_UPTIME:-0}
+    case "$rt_end" in ''|*[!0-9]*) rt_end=0 ;; esac
+    if test "$rt_end" -gt 0 && test "$rt_started" -gt "$rt_end"; then
+        echo ram-new-process
+        return 0
+    fi
+    # The run's own process: only a proven change from the recorded start
+    # identity of exactly this process counts.
+    rt_base_identity= rt_base_hex=
+    read -r rt_base_identity rt_base_hex < "$RUN_DIR/board-identity.start" 2>/dev/null || return 1
+    test "$rt_base_identity" = "$(process_identity "$rt_pid")" || return 1
+    test -n "$rt_base_hex" && test "$rt_base_hex" != "$rt_expected" || return 1
+    echo ram-changed
+}
+
+display_target_confirmed() {
+    # Fallback only. Bound to this run (v0.5.5) or, legacy, to the boot.
+    test -r "$RUN_DIR/display-version.confirm" || return 1
+    dc_wire= dc_bind= dc_extra=
+    read -r dc_wire dc_bind dc_extra < "$RUN_DIR/display-version.confirm" || return 1
+    test -z "$dc_extra" && test "$dc_wire" = "$(json_string wire_version)" || return 1
+    test "$dc_bind" = "run:$RUN_ID" || test "$dc_bind" = "$(boot_fingerprint)"
+}
+
+transfer_complete_ok() {
+    tc_size=$(json_number firmware_size)
+    case "$tc_size:$OFFSET:$LENGTH" in *[!0-9:]*|:*|*::*|*:) return 1 ;; esac
+    test "$C5A8_SENT" = true && test "$LENGTH" = "$tc_size" && test "$LENGTH" -gt 0 &&
+        test "$OFFSET" -gt 0 && test "$OFFSET" -lt "$((LENGTH + 168))" &&
+        test "$((LENGTH - OFFSET))" -lt 168
+}
+
+c36e_has() { awk -v s="$1" '$1==s {f=1} END {exit !f}' "$HOOK_STATUS.c36e" 2>/dev/null; }
+
+c36e_history_ok() {
+    # Run-bound history: C350 accepted (C36E 1), no 4/6 after 3, nothing but
+    # identical repeats after 5, and no truncation.
+    test -r "$HOOK_STATUS.c36e" || return 1
+    test "$(wc -l < "$HOOK_STATUS.c36e" | tr -d ' ')" = "$C36E_EVENT_COUNT" || return 1
+    awk '$1==1 {acc=1} $1==3 {staged=1} staged && ($1==4 || $1==6) {bad=1} ok5 && $1!=5 {bad=1} $1==5 {ok5=1} END {exit !(acc && !bad)}' "$HOOK_STATUS.c36e"
+}
+
+assess_mainboard_evidence() {
+    # Graded evidence (Dominik, 12.12.2026):
+    #   transfer-complete  100 %: no success, restart stays locked
+    #   c36e3              board is processing the image
+    #   c36e5              board reports success: DTU restart allowed
+    #   c36e5-version      C36E 5 + target version (RAM, display fallback)
+    #   c544               no C36E 5, but qualified C544 substitute
+    MAINBOARD_EVIDENCE=none MAINBOARD_VERSION_SOURCE= DTU_RESTART_ALLOWED=false
+    transfer_complete_ok || return 0
+    MAINBOARD_EVIDENCE=transfer-complete
+    test "$C36E_CONFLICT" = false || return 0
+    c36e_history_ok || return 0
+    c36e_has 3 && MAINBOARD_EVIDENCE=c36e3
+    if c36e_has 5; then
+        MAINBOARD_EVIDENCE=c36e5 DTU_RESTART_ALLOWED=true
+        if am_src=$(ram_target_identity); then
+            MAINBOARD_EVIDENCE=c36e5-version MAINBOARD_VERSION_SOURCE=$am_src
+        elif display_target_confirmed; then
+            MAINBOARD_EVIDENCE=c36e5-version MAINBOARD_VERSION_SOURCE=display
+        fi
+        return 0
+    fi
+    if am_src=$(ram_target_identity); then
+        MAINBOARD_EVIDENCE=c544 MAINBOARD_VERSION_SOURCE=$am_src DTU_RESTART_ALLOWED=true
+    fi
+    return 0
+}
+
+mainboard_confirmed() {
+    case "$MAINBOARD_EVIDENCE" in c36e5-version|c544) return 0 ;; *) return 1 ;; esac
+}
+
+run_binding_identity() {
+    # Package, hook, runner and service hashes plus lock and run identity.
+    # Unlike completion_control_identity it does not require C36E 5, so the
+    # C544 substitute can use it. Never compares live service PIDs.
+    test -f "$PACKAGE" && test -f "$PACKAGE_SHA_FILE" || return 1
+    test "$(sha256sum "$PACKAGE" | awk '{print toupper($1)}')" = "$(tr -d ' \r\n' < "$PACKAGE_SHA_FILE")" || return 1
+    test "$(json_string expected_service_sha256)" = "$EXPECTED_SERVICE_FIXED" || return 1
+    test "$(json_string expected_service_build_id)" = "$EXPECTED_BUILD_FIXED" || return 1
+    test "$(sha256sum "$HOOK" | awk '{print toupper($1)}')" = "$(json_string hook_sha256)" || return 1
+    test "$(sha256sum "$PAYLOAD/dtu_ota_supervisor.sh" | awk '{print toupper($1)}')" = "$(json_string runner_sha256)" || return 1
+    test "$(cat "$LOCK/run_id" 2>/dev/null)" = "$RUN_ID" || return 1
+    test "$(json_string run_id)" = "$RUN_ID" || return 1
+    test "$(status_string run_id)" = "$RUN_ID" || return 1
+    test "$(wc -l < "$HOOK_STATUS.c36e" | tr -d ' ')" = "$(status_number c36e_event_count)" || return 1
+}
+
+ota_info_crc_ok() {
+    # CRC-16/X-25 over bytes 4..219, stored as little-endian uint32 at 0..3.
+    oc_stored=$(od -An -tu4 -N4 "$1" 2>/dev/null | tr -d ' \r\n')
+    case "$oc_stored" in ''|*[!0-9]*) return 1 ;; esac
+    # Plain arithmetic: BusyBox and mawk differ in bitwise helpers.
+    oc_calc=$(od -An -v -tu1 -j4 -N216 "$1" 2>/dev/null | awk '
+        function bx(a, b,   r, p) {
+            r = 0; p = 1
+            while (a > 0 || b > 0) { if ((a % 2) != (b % 2)) r += p; a = int(a / 2); b = int(b / 2); p *= 2 }
+            return r
+        }
+        BEGIN {c = 65535; n = 0}
+        {for (i = 1; i <= NF; i++) {
+            n++
+            c = bx(c, $i)
+            for (k = 0; k < 8; k++) { if (c % 2) c = bx(int(c / 2), 33800); else c = int(c / 2) }
+        }}
+        END {if (n == 216) print bx(c, 65535)}')
+    test -n "$oc_calc" && test "$oc_calc" = "$oc_stored"
+}
+
+ota_info_readiness() {
+    # Read-only. 0 = ready, 1 = warn (historic offset == length), 145 =
+    # invalid file, 146 = resumable state with differing or unknown board.
+    oi=${OTA_INFO_FILE:-/data/phnixIot_device_OTA_INFO}
+    test -r "$oi" && test "$(wc -c < "$oi" 2>/dev/null | tr -d ' ')" = 220 || return 145
+    ota_info_crc_ok "$oi" || return 145
+    oi_offset=$(od -An -tu4 -j212 -N4 "$oi" 2>/dev/null | tr -d ' \r\n')
+    oi_length=$(od -An -tu4 -j216 -N4 "$oi" 2>/dev/null | tr -d ' \r\n')
+    case "$oi_offset:$oi_length" in *[!0-9:]*|:*|*:) return 145 ;; esac
+    test "$oi_offset" = 0 && return 0
+    test "$oi_length" -gt 0 && test "$oi_offset" = "$oi_length" && return 1
+    test "$oi_length" -gt 0 && test "$oi_offset" -lt "$oi_length" || {
+        # offset > length or length 0 with offset: no resume path (RE 13.3).
+        return 1
+    }
+    # 0 < offset < length: the next C544 auto-resumes the old order when the
+    # board reports the same code but another version (RE 13.3).
+    oi_board=$(board_identity_hex "$SERVICE_PID") || return 146
+    oi_code=$(od -An -v -tx1 -j198 -N9 "$oi" 2>/dev/null | tr -d ' \r\n')
+    oi_wire=$(dd if="$oi" bs=1 skip=207 count=4 2>/dev/null)
+    test "${oi_board%%:*}" = "$oi_code" || return 0
+    oi_target=$(wire_to_display_hex "$oi_wire") || return 146
+    test "${oi_board#*:}" = "$oi_target" && return 0
+    return 146
+}
+
+service_idle_flags_ok() {
+    # Step 12, run step 11 and, where the RE has the addresses, the OTA idle
+    # flags ota_info[0]/[0x0A]/[0x16] and app[1] = 0 (RE 76731be 14.2 C).
+    si_pid=$1
+    test "$(read_process_u8 "$si_pid" "$BOARD_OTA_STEP_ADDR")" = 12 || return 1
+    test "$(read_process_u8 "$si_pid" "$DTU_RUN_STEP_ADDR")" = 11 || return 1
+    for si_addr in $OTA_IDLE_FLAG_ADDRS; do
+        test "$(read_process_u8 "$si_pid" "$si_addr")" = 0 || return 1
+    done
+    return 0
+}
+
+debugger_processes_running() {
+    for dp in /proc/[0-9]*; do
+        dp_cmd=$(tr '\000' ' ' < "$dp/cmdline" 2>/dev/null || true)
+        case "$dp_cmd" in *gdbserver*|gdb\ *|*/gdb\ *|*' gdb '*|gdb-multiarch*) return 0 ;; esac
+    done
+    return 1
+}
+
+watchdogs_stopped() {
+    test -f /data/phnixIot4G.tls-lab && return 1
+    for wd in $(ps | awk '$4 == "{helloworld}" {print $1}'); do
+        wd_state=$(awk '/^State:/ {print $2}' "/proc/$wd/status" 2>/dev/null)
+        case "$wd_state" in R|S|D|I) ;; *) return 0 ;; esac
+    done
+    return 1
+}
+
+foreign_run_http_running() {
+    for hp in /proc/[0-9]*; do
+        hp_cmd=$(tr '\000' ' ' < "$hp/cmdline" 2>/dev/null || true)
+        case "$hp_cmd" in *"busybox httpd -p 127.0.0.1:8081"*"-h $RUNS/"*)
+            case "$hp_cmd" in *"-h $PAYLOAD"*) ;; *) return 0 ;; esac ;;
+        esac
+    done
+    return 1
+}
+
+service_mqtt_connected() {
+    LC_ALL=C netstat -ntp 2>/dev/null | awk -v owner="$1/" '($4 ~ /:1883$/ || $5 ~ /:1883$/) && $6=="ESTABLISHED" && index($7,owner)==1 {found=1} END {exit !found}'
+}
+
+readiness_preflight() {
+    # v0.5.5 DTU readiness for the next update, evaluated afresh every time
+    # instead of a persisted lock. Unknown state fails closed.
+    debugger_processes_running && return 140
+    watchdogs_stopped && return 141
+    mqtt_guard_active && return 142
+    foreign_run_http_running && return 143
+    SERVICE_START_IDENTITY=$(process_identity "$SERVICE_PID")
+    case "$SERVICE_START_IDENTITY" in *:) return 147 ;; esac
+    if test "$RESTART_SERVICE" != true; then
+        # A configured restart resets RAM; wait_for_service_ready re-checks.
+        service_idle_flags_ok "$SERVICE_PID" || return 144
+        if test "$REQUIRE_MQTT_READY" = true && ! test -f /data/phnixIot4G.tls-lab; then
+            service_mqtt_connected "$SERVICE_PID" || return 144
+        fi
+    fi
+    ota_info_readiness; oi_rc=$?
+    case "$oi_rc" in
+        0) ;;
+        1) log_event "preflight warning: OTA_INFO keeps a historic transfer state (offset=$oi_offset length=$oi_length); a new order overwrites it" 2>/dev/null || true ;;
+        *) return "$oi_rc" ;;
+    esac
+    return 0
 }
 
 case "$ACTION" in
