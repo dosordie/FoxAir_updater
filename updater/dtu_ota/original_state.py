@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import os
 import shutil
 import sys
@@ -281,11 +282,22 @@ def _restore_preconditions(adb: AdbClient) -> dict[str, Any]:
         "original_service_owns": _exists(adb, REMOTE_ORIGINAL_SERVICE_OWNS),
     }
     blockers: list[str] = []
+    notes: list[str] = []
     if active_runner:
-        blockers.append(
-            f"Autonomer DTU-Lauf {active_runner} ist noch als aktiv markiert; "
-            "dessen Runner-/Abort-Pfad bleibt zuständig."
-        )
+        if _orphaned_from_earlier_boot(adb, active_runner):
+            # v0.5.5: a lock left by a run of an EARLIER DTU boot does not
+            # block restoring the original runtime; after that reboot the
+            # original service runs unmodified anyway. It proves nothing about
+            # the mainboard and stays in place for "Lauf abschließen/verwerfen".
+            notes.append(
+                f"Verwaister DTU-Lauf {active_runner} aus einem früheren DTU-Start; "
+                "Sperre bleibt bestehen, blockiert die Wiederherstellung aber nicht."
+            )
+        else:
+            blockers.append(
+                f"Autonomer DTU-Lauf {active_runner} ist noch als aktiv markiert; "
+                "dessen Runner-/Abort-Pfad bleibt zuständig."
+            )
     if markers["transfer_started"] or markers["original_service_owns"]:
         blockers.append(
             "Die Firmwareübertragung wurde bereits vom Originaldienst übernommen; "
@@ -294,9 +306,26 @@ def _restore_preconditions(adb: AdbClient) -> dict[str, Any]:
     return {
         "safe": not blockers,
         "blockers": blockers,
+        "notes": notes,
         "active_runner": active_runner or None,
         "legacy_markers": markers,
     }
+
+
+def _orphaned_from_earlier_boot(adb: AdbClient, run_id: str) -> bool:
+    """True only for a non-terminal run whose recorded boot is not this boot."""
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", run_id):
+        return False
+    raw = _read(adb, f"/data/foxair_ota_runner/runs/{run_id}/status.json")
+    try:
+        status = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return False
+    if not isinstance(status, dict) or status.get("run_id") != run_id or status.get("terminal") is True:
+        return False
+    saved = str(status.get("boot_id") or "").strip()
+    current = adb.shell("cat /proc/sys/kernel/random/boot_id 2>/dev/null || true").strip()
+    return bool(saved and current and saved != current)
 
 
 def restore_original_state(

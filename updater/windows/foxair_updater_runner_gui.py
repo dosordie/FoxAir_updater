@@ -361,7 +361,13 @@ class MainWindow(legacy.MainWindow):
         board_step = status.get("board_ota_step")
 
         self._runner_terminal = terminal
-        self._runner_active = state == "running" and not terminal
+        # v0.5.5: a run left over from an EARLIER DTU boot is no running
+        # update (its runner is gone). It keeps its lock until "Lauf
+        # abschließen/verwerfen", but must not block the other controls.
+        observed_boot = status.get("observed_boot_id")
+        orphaned = phase == "reboot-detected" or bool(
+            observed_boot and status.get("boot_id") and observed_boot != status.get("boot_id"))
+        self._runner_active = state == "running" and not terminal and not orphaned
         self._runner_abort_allowed = abort_allowed and not terminal
         if terminal:
             self._runner_timer.stop()

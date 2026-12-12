@@ -24,6 +24,8 @@ from updater.common.adb_transport import AdbClient
 from updater.common.dtu_reboot import reboot_idle_dtu
 from updater.common.ota_completion_display import active_reboot_allowed, completion_actions_allowed, display_confirmation_allowed, manual_recovery_scope
 from updater.dtu_ota.client import DtuOtaClient
+from updater.dtu_ota import run_resolution
+from updater.dtu_ota.diagnostics import create_bundle
 from updater.common.phnix_modem_info import PhnixModemInfo
 from updater.common.phnix_service_restart import restart_phnix_iot_service
 
@@ -33,6 +35,21 @@ CONFIRM_TOKEN = "PHNIX-STATISTICS-WRITE"
 
 class RestartSignals(QObject):
     done = Signal(bool, str)
+
+
+class ResolutionSignals(QObject):
+    assessed = Signal(str, bool, str)
+    done = Signal(str, bool, str)
+
+
+EVIDENCE_TEXT = {
+    "none": "kein Nachweis (Übertragung nicht vollständig)",
+    "transfer-complete": "Übertragung 100 %, aber noch kein Erfolg des Mainboards",
+    "c36e3": "Mainboard hat das Update angenommen und verarbeitet es (C36E 3)",
+    "c36e5": "Mainboard meldet Erfolg (C36E 5); Zielversion noch nicht bestätigt",
+    "c36e5-version": "Mainboard-Erfolg vollständig bestätigt (C36E 5 und Zielversion)",
+    "c544": "Mainboard-Erfolg über die gemeldete Zielversion bestätigt (C544)",
+}
 
 
 class MainWindow(traffic.MainWindow):
@@ -47,6 +64,9 @@ class MainWindow(traffic.MainWindow):
         self._pending_completion_click = None
         self._completion_signals = RestartSignals()
         self._completion_signals.done.connect(self._completion_finished)
+        self._resolution_signals = ResolutionSignals()
+        self._resolution_signals.assessed.connect(self._resolution_assessed)
+        self._resolution_signals.done.connect(self._resolution_finished)
         super().__init__()
         self._update_window_title()
 
@@ -236,7 +256,7 @@ class MainWindow(traffic.MainWindow):
         row = QHBoxLayout()
         row.addWidget(self.phnix_restart_btn)
         self.modem_reboot_btn = QPushButton("LTE-Modem neu starten")
-        self.modem_reboot_btn.setToolTip("Im Update nur nach 45 Minuten mit bestaetigtem Mainboard-Abschluss und Versionsnachweis. Nur manuell; kein automatischer Neustart. Danach Zielversion am Display erneut bestaetigen.")
+        self.modem_reboot_btn.setToolTip("Waehrend eines Updates erst, wenn das Mainboard den Erfolg (C36E 5) gemeldet hat. Nur manuell; kein automatischer Neustart. Danach liest der Updater die Zielversion selbst aus.")
         self.modem_reboot_btn.clicked.connect(self._reboot_modem)
         row.addWidget(self.modem_reboot_btn)
         layout.insertLayout(insert_at, row)
@@ -248,7 +268,126 @@ class MainWindow(traffic.MainWindow):
         self.communication_recover_btn.clicked.connect(lambda: self._completion_action("recover-communication"))
         recovery_row.addWidget(self.communication_recover_btn)
         layout.insertLayout(insert_at + 1, recovery_row)
+        # v0.5.5: two separate actions for a stopped update run (also v0.5.4).
+        resolution_note = QLabel(
+            "<b>Hängender Update-Lauf</b><br>"
+            "„Lauf abschließen“ nur mit nachgewiesenem Mainboard-Erfolg. "
+            "„Lauf verwerfen“ beendet den Lauf bewusst ohne Erfolgsmeldung. "
+            "Beide sichern vorher ein Diagnosepaket und verändern keine PHNIX-Dateien."
+        )
+        resolution_note.setWordWrap(True)
+        layout.insertWidget(insert_at + 2, resolution_note)
+        resolution_row = QHBoxLayout()
+        self.run_complete_btn = QPushButton("Lauf nachträglich abschließen")
+        self.run_complete_btn.clicked.connect(lambda: self._resolve_run("complete"))
+        resolution_row.addWidget(self.run_complete_btn)
+        self.run_discard_btn = QPushButton("Lauf verwerfen")
+        self.run_discard_btn.clicked.connect(lambda: self._resolve_run("discard"))
+        resolution_row.addWidget(self.run_discard_btn)
+        layout.insertLayout(insert_at + 3, resolution_row)
         return widget
+
+    def _resolve_run(self, action):
+        if self.busy:
+            return
+        adb_path = self._require_adb()
+        if not adb_path:
+            return
+        env = self._process_env()
+        self.busy = True
+        self._buttons()
+
+        def work():
+            try:
+                item = run_resolution.assess(AdbClient(adb_path, env=env))
+                self._resolution_signals.assessed.emit(action, True, json.dumps(item.as_dict()))
+            except Exception as error:
+                self._resolution_signals.assessed.emit(action, False, str(error))
+        threading.Thread(target=work, daemon=True, name="run-resolution-assess").start()
+
+    def _resolution_assessed(self, action, success, message):
+        self.busy = False
+        self._buttons()
+        title = "Lauf abschließen" if action == "complete" else "Lauf verwerfen"
+        if not success:
+            QMessageBox.warning(self, title, "Es wurde kein prüfbarer Update-Lauf gefunden.\n\n" + message)
+            return
+        item = json.loads(message)
+        evidence = EVIDENCE_TEXT.get(item.get("evidence"), item.get("evidence") or "unbekannt")
+        facts = [f"Lauf: {item.get('run_id')}", f"Mainboard: {evidence}"]
+        if item.get("board_identity"):
+            facts.append(f"Vom DTU-Dienst gelesene Boardversion: {item['board_identity']}")
+        facts += item.get("notes") or []
+        if item.get("blockers"):
+            QMessageBox.warning(self, title, "\n".join(facts + [""] + item["blockers"]))
+            return
+        display_wire = None
+        if action == "complete":
+            if not item.get("mainboard_confirmed"):
+                if item.get("evidence") != "c36e5":
+                    QMessageBox.warning(
+                        self, title, "\n".join(facts) + "\n\nDer Mainboard-Erfolg ist nicht nachgewiesen. "
+                        "Ohne Nachweis kann der Lauf nur verworfen werden.")
+                    return
+                version, accepted = QInputDialog.getText(
+                    self, title,
+                    "\n".join(facts) + "\n\nDie Version konnte nicht automatisch gelesen werden. "
+                    "Bitte die am Wärmepumpendisplay angezeigte Version als vier Ziffern eingeben (V3.5 = 0035):")
+                if not accepted:
+                    return
+                display_wire = version.strip()
+            question = "\n".join(facts) + "\n\nDiagnosepaket sichern, Mainboard-Erfolg eintragen und die alte Sperre freigeben?"
+        else:
+            if item.get("mainboard_confirmed"):
+                facts.append("Hinweis: Der Mainboard-Erfolg ist nachgewiesen. Empfohlen ist „Lauf abschließen“.")
+            question = "\n".join(facts) + "\n\nDiagnosepaket sichern und den Lauf ohne Erfolgsmeldung verwerfen?"
+        if QMessageBox.question(self, title, question, QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        adb_path = self._require_adb()
+        if not adb_path:
+            return
+        env = self._process_env()
+        run_id = item.get("run_id")
+        base = operator.lte.desktop.app.base
+        archive = Path(base.data_dir()) / f"FoxAir_DTU_Logs_{run_id}_vor-{action}.zip"
+        self.busy = True
+        self._buttons()
+
+        def work():
+            try:
+                adb = AdbClient(adb_path, env=env)
+                create_bundle(adb, archive, run_id=run_id,
+                              app_version=operator.lte.desktop.app.APP_VERSION)
+                if action == "complete":
+                    value = run_resolution.complete_run(adb, run_id, diagnostics=archive, display_wire=display_wire)
+                else:
+                    value = run_resolution.discard_run(adb, run_id, diagnostics=archive)
+                value["diagnostics_archive"] = str(archive)
+                self._resolution_signals.done.emit(action, True, json.dumps(value))
+            except Exception as error:
+                self._resolution_signals.done.emit(action, False, str(error))
+        threading.Thread(target=work, daemon=True, name="run-resolution").start()
+
+    def _resolution_finished(self, action, success, message):
+        self.busy = False
+        title = "Lauf abschließen" if action == "complete" else "Lauf verwerfen"
+        if not success:
+            self._log(f"[Update-Lauf] {title} nicht ausgeführt: {message}")
+            QMessageBox.warning(self, title, "Nichts wurde freigegeben.\n\n" + message)
+            self._buttons()
+            return
+        value = json.loads(message)
+        self._log(f"[Update-Lauf] {title}: {value.get('result_type')} ({value.get('evidence')}); "
+                  f"Diagnose: {value.get('diagnostics_archive')}")
+        if action == "complete":
+            dtu = ("DTU-Betrieb: wiederhergestellt." if value.get("dtu_operation_restored")
+                   else "DTU-Betrieb: noch nicht wiederhergestellt. Bitte das LTE-Modem neu starten.")
+            text = "Mainboard-Update erfolgreich, alte Sperre freigegeben.\n" + dtu
+        else:
+            text = "Lauf ohne Erfolgsmeldung verworfen, Sperre freigegeben."
+        QMessageBox.information(self, title, text + "\n\nDiagnosepaket: " + str(value.get("diagnostics_archive")))
+        self._completion_action_status = {}
+        self._buttons()
 
     def _defer_completion_click(self, callback):
         # A passive two-second read is not a competing maintenance operation.
@@ -639,6 +778,10 @@ class MainWindow(traffic.MainWindow):
                 and self._adb_ready() and display_confirmation_allowed(status)
             )
             self.communication_recover_btn.setEnabled(allowed and manual_recovery_scope(status))
+        if hasattr(self, "run_complete_btn"):
+            # The DTU-side assessment decides; the buttons only need a connection.
+            for button in (self.run_complete_btn, self.run_discard_btn):
+                button.setEnabled(not self.busy and self._adb_ready())
 
 
 def main():

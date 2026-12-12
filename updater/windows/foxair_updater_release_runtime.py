@@ -101,12 +101,22 @@ class MainWindow(release.MainWindow):
         self._completion_evidence = evidence
         message = completion_display({**status, **evidence})
         if message:
-            lines = [
-                "<b>" + escape(message["headline"]) + "</b>",
-                "Mainboard — " + escape(message["mainboard"]),
-                "Laufende Zielversion — " + escape(message["version"]),
-                "LTE-Dienst und Debugger-Abschluss — " + escape(message["cleanup"]),
-            ]
+            states = message.get("states")
+            if states:
+                # v0.5.5: three separate states instead of one terminal result.
+                lines = [
+                    "<b>" + escape(message["headline"]) + "</b>",
+                    "Mainboard — " + escape(states["mainboard"]),
+                    "DTU-Betrieb — " + escape(states["dtu_operation"]),
+                    "Bereit für nächstes Update — " + escape(states["readiness"]),
+                ]
+            else:
+                lines = [
+                    "<b>" + escape(message["headline"]) + "</b>",
+                    "Mainboard — " + escape(message["mainboard"]),
+                    "Laufende Zielversion — " + escape(message["version"]),
+                    "LTE-Dienst und Debugger-Abschluss — " + escape(message["cleanup"]),
+                ]
             lines.extend(escape(message[key]) for key in ("note", "version_note") if message[key])
             self.runner_status_text.setText("<br>".join(lines))
             self.progress_text.setText(message["headline"] + " " + message["note"])

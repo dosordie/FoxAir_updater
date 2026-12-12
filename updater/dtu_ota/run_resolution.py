@@ -1,0 +1,500 @@
+"""Host-side resolution of a stopped DTU OTA run (v0.5.5).
+
+Two logically separate actions, both for v0.5.4 and v0.5.5 runs:
+
+* ``complete_run`` ("Lauf nachträglich abschließen"): the mainboard success is
+  proven (run-bound C36E 5 plus target version, or the qualified C544
+  substitute). Writes the terminal result ``mainboard-success`` and releases
+  the old OTA lock. DTU operation is reported separately.
+* ``discard_run`` ("Lauf verwerfen"): no sufficient success evidence is
+  required or claimed. Writes ``discarded`` without any success message and
+  releases the lock.
+
+Both run on the host in Python because a v0.5.4 run only knows its own,
+hash-pinned supervisor actions. Neither action ever touches OTA_INFO or any
+other original PHNIX file, signals a process or restarts anything. An
+orphaned lock from an earlier boot, a missing debugger or ``offset ==
+length`` prove nothing about the mainboard on their own.
+
+Evidence rules: RE FoxAir_private d30daa3 (section 13) and 76731be (C544
+section 13, completion section 14).
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from updater.common.adb_transport import TransportError
+from updater.common.phnix_modem_info import read_process_memory
+from updater.dtu_ota.build_profiles import DtuBuildIdentificationError, DtuBuildProfile, identify_adb
+
+REMOTE_BASE = "/data/foxair_ota_runner"
+STATUS_SCHEMA = "foxair-dtu-ota-run-v1"
+LEGACY_HOOK_STATE = "/tmp/phnix_ota_hook"
+BLOCK_SIZE = 168
+USER_HZ = 100
+
+_RUN_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
+_CODE_RE = re.compile(rb"^[0-9A-Z]{8}\x00$")
+_VERSION_RE = re.compile(rb"^V[0-9]\.[0-9]\x00$")
+_GDB_RE = re.compile(r"(?:^|[\s/])gdb(?:server)?(?:$|[\s/])|gdb-multiarch", re.IGNORECASE)
+
+CONFIRMED = frozenset({"c36e5-version", "c544"})
+
+
+class RunResolutionError(RuntimeError):
+    pass
+
+
+@dataclass
+class Assessment:
+    run_id: str
+    status: dict[str, Any]
+    package: dict[str, Any]
+    current_boot: str
+    same_boot: bool
+    runner_alive: bool
+    lock_owner: str | None
+    debugger_processes: list[str]
+    hook_markers: list[str]
+    evidence: str = "none"
+    version_source: str = ""
+    dtu_restart_allowed: bool = False
+    dtu_operation_restored: bool = False
+    board_identity: str | None = None
+    blockers: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+    @property
+    def mainboard_confirmed(self) -> bool:
+        return self.evidence in CONFIRMED
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "run_id": self.run_id,
+            "evidence": self.evidence,
+            "version_source": self.version_source,
+            "mainboard_confirmed": self.mainboard_confirmed,
+            "dtu_restart_allowed": self.dtu_restart_allowed,
+            "dtu_operation_restored": self.dtu_operation_restored,
+            "board_identity": self.board_identity,
+            "same_boot": self.same_boot,
+            "runner_alive": self.runner_alive,
+            "lock_owner": self.lock_owner,
+            "debugger_processes": list(self.debugger_processes),
+            "hook_markers": list(self.hook_markers),
+            "blockers": list(self.blockers),
+            "notes": list(self.notes),
+            "can_complete": self.mainboard_confirmed and not self.blockers,
+            "can_discard": not self.blockers and not self.debugger_processes and not self.hook_markers,
+        }
+
+
+def _run_id(value: str | None) -> str:
+    if not value or not _RUN_ID_RE.fullmatch(value):
+        raise RunResolutionError("ungültige Lauf-ID")
+    return value
+
+
+def _cat(adb, path: str) -> str:
+    return adb.shell(f"cat '{path}' 2>/dev/null || true")
+
+
+def _json(adb, path: str) -> dict[str, Any]:
+    raw = _cat(adb, path).strip()
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise RunResolutionError(f"{path} ist kein gültiges JSON") from error
+    if not isinstance(value, dict):
+        raise RunResolutionError(f"{path} hat kein gültiges Format")
+    return value
+
+
+def _boot(adb) -> str:
+    return adb.shell("cat /proc/sys/kernel/random/boot_id 2>/dev/null || true").strip()
+
+
+def _remote_sha256(adb, path: str) -> str:
+    return adb.shell(f"sha256sum '{path}' 2>/dev/null | awk '{{print toupper($1)}}'").strip()
+
+
+def _runner_alive(adb, pid: Any, run_id: str) -> bool:
+    if type(pid) is not int or pid <= 1:
+        return False
+    cmd = adb.shell(f"tr '\\000' ' ' < /proc/{pid}/cmdline 2>/dev/null || true")
+    return "dtu_ota_supervisor.sh" in cmd and f" run {run_id}" in cmd
+
+
+def _debugger_processes(adb) -> list[str]:
+    raw = adb.shell("ps 2>/dev/null || true")
+    return [line.strip() for line in raw.splitlines() if line.strip() and _GDB_RE.search(line)]
+
+
+def _hook_markers(adb) -> list[str]:
+    present = []
+    for marker in ("run.active", "transfer-started", "original-service-owns", "injection-started"):
+        if adb.shell(f"test -e '{LEGACY_HOOK_STATE}/{marker}' && echo 1 || true").strip() == "1":
+            present.append(marker)
+    return present
+
+
+def _service_pid(adb) -> int | None:
+    pids = [p for p in adb.shell("pidof phnixIot4G 2>/dev/null || true").split() if p.isdigit()]
+    return int(pids[0]) if len(pids) == 1 else None
+
+
+def _start_uptime(adb, pid: int) -> int | None:
+    raw = adb.shell(f"awk '{{print $22}}' /proc/{pid}/stat 2>/dev/null || true").strip()
+    return int(raw) // USER_HZ if raw.isdigit() else None
+
+
+def _process_identity(adb, pid: int) -> str:
+    raw = adb.shell(f"awk '{{print $22}}' /proc/{pid}/stat 2>/dev/null || true").strip()
+    return f"{pid}:{raw if raw.isdigit() else ''}"
+
+
+def wire_to_display(wire: str) -> str | None:
+    if not re.fullmatch(r"00[0-9][0-9]", wire or ""):
+        return None
+    return f"V{wire[2]}.{wire[3]}"
+
+
+def read_board_identity(adb, pid: int, profile: DtuBuildProfile) -> tuple[str, str] | None:
+    """Passive read of the C544 fields; None for empty or malformed values."""
+    if not profile.board_software_code or not profile.board_software_version:
+        return None
+    code = read_process_memory(adb, pid, profile.board_software_code, 9)
+    version = read_process_memory(adb, pid, profile.board_software_version, 5)
+    if not _CODE_RE.fullmatch(code) or not _VERSION_RE.fullmatch(version):
+        return None
+    return code[:8].decode("ascii"), version[:4].decode("ascii")
+
+
+def _identity_hex(code: str, display: str) -> str:
+    return (code.encode() + b"\0").hex() + ":" + (display.encode() + b"\0").hex()
+
+
+def _c36e_rows(raw: str) -> list[int]:
+    rows = []
+    for line in raw.splitlines():
+        parts = line.split()
+        if not parts or not parts[0].isdigit():
+            raise RunResolutionError("C36E-Historie ist nicht lesbar")
+        rows.append(int(parts[0]))
+    return rows
+
+
+def _history_ok(rows: list[int]) -> bool:
+    accepted = 1 in rows
+    staged = ok5 = bad = False
+    for status in rows:
+        if status == 3:
+            staged = True
+        if staged and status in (4, 6):
+            bad = True
+        if ok5 and status != 5:
+            bad = True
+        if status == 5:
+            ok5 = True
+    return accepted and not bad
+
+
+def _transfer_complete(status: dict[str, Any], package: dict[str, Any]) -> bool:
+    size, offset, length = package.get("firmware_size"), status.get("offset"), status.get("length")
+    if not all(type(v) is int for v in (size, offset, length)):
+        return False
+    return bool(status.get("c5a8_sent") is True and length == size and length > 0 and offset > 0
+                and offset < length + BLOCK_SIZE and length - offset < BLOCK_SIZE)
+
+
+def assess(adb, run_id: str | None = None, *, display_wire: str | None = None) -> Assessment:
+    """Read-only evaluation of the run that holds (or held) the OTA lock."""
+    lock_owner = _cat(adb, f"{REMOTE_BASE}/active.lock/run_id").strip() or None
+    run_id = _run_id(run_id or lock_owner)
+    run_dir = f"{REMOTE_BASE}/runs/{run_id}"
+    status = _json(adb, f"{run_dir}/status.json")
+    if status.get("schema") != STATUS_SCHEMA or status.get("run_id") != run_id:
+        raise RunResolutionError("Status passt nicht zum Lauf")
+    package = _json(adb, f"{run_dir}/package.json")
+    current_boot = _boot(adb)
+    same_boot = bool(current_boot) and status.get("boot_id") == current_boot
+    lock_pid_raw = _cat(adb, f"{REMOTE_BASE}/active.lock/pid").strip()
+    lock_pid = int(lock_pid_raw) if lock_pid_raw.isdigit() else None
+    runner_alive = same_boot and (
+        _runner_alive(adb, status.get("runner_pid"), run_id) or _runner_alive(adb, lock_pid, run_id))
+    result = Assessment(run_id, status, package, current_boot, same_boot, runner_alive, lock_owner,
+                        _debugger_processes(adb), _hook_markers(adb) if same_boot else [])
+
+    if status.get("terminal") is True:
+        result.blockers.append("Der Lauf ist bereits abgeschlossen.")
+    if runner_alive:
+        result.blockers.append("Der Updater-Prozess dieses Laufs läuft noch.")
+    if lock_owner and lock_owner != run_id:
+        result.blockers.append(f"Die Sperre gehört zu einem anderen Lauf ({lock_owner}).")
+    if status.get("state") == "prepared":
+        result.blockers.append("Der Lauf wurde nie gestartet; bitte als vorbereiteten Lauf verwerfen.")
+    expected = _cat(adb, f"{run_dir}/package.sha256").strip().upper()
+    if not expected or _remote_sha256(adb, f"{run_dir}/package.json") != expected:
+        result.blockers.append("Das Paket des Laufs ist nicht mehr unverändert.")
+    if package.get("run_id") != run_id:
+        result.blockers.append("Paket und Lauf passen nicht zusammen.")
+    if not same_boot:
+        result.notes.append("Die Sperre stammt aus einem früheren DTU-Start. Das allein beweist nichts über das Mainboard.")
+
+    # --- graded mainboard evidence (same rules as the v0.5.5 supervisor) ---
+    if not _transfer_complete(status, package):
+        return result
+    result.evidence = "transfer-complete"
+    rows_raw = _cat(adb, f"{run_dir}/hook-status.json.c36e")
+    try:
+        rows = _c36e_rows(rows_raw)
+    except RunResolutionError:
+        return result
+    if status.get("c36e_conflict") is True or len(rows) != status.get("c36e_event_count") or not _history_ok(rows):
+        return result
+    if 3 in rows:
+        result.evidence = "c36e3"
+    has_c36e5 = 5 in rows
+    if has_c36e5:
+        result.evidence, result.dtu_restart_allowed = "c36e5", True
+
+    source = _ram_source(adb, result, run_dir)
+    if has_c36e5:
+        if source:
+            result.evidence, result.version_source = "c36e5-version", source
+        elif display_wire is not None and display_wire == package.get("wire_version"):
+            result.evidence, result.version_source = "c36e5-version", "display"
+    elif source:
+        result.evidence, result.version_source, result.dtu_restart_allowed = "c544", source, True
+    return result
+
+
+def _ram_source(adb, result: Assessment, run_dir: str) -> str:
+    """Freshness of the target identity held by the CURRENT original process."""
+    code, wire = result.package.get("software_code"), result.package.get("wire_version")
+    display = wire_to_display(wire) if isinstance(wire, str) else None
+    if not isinstance(code, str) or not display:
+        return ""
+    try:
+        profile = identify_adb(adb)
+    except DtuBuildIdentificationError:
+        result.notes.append("Unbekannter DTU-Dienst: keine Versionsabfrage aus dem RAM.")
+        return ""
+    if profile.service_sha256.upper() != str(result.package.get("expected_service_sha256", "")).upper():
+        return ""
+    pid = _service_pid(adb)
+    if pid is None:
+        return ""
+    try:
+        identity = read_board_identity(adb, pid, profile)
+    except (TransportError, OSError, ValueError):
+        return ""
+    if identity is None:
+        result.notes.append("Der DTU-Dienst hat die Boardversion noch nicht gemeldet (C544 kann etwa eine Minute dauern).")
+        return ""
+    result.board_identity = f"{identity[0]} {identity[1]}"
+    if identity != (code, display):
+        return ""
+    if not result.same_boot:
+        return "ram-new-boot"
+    started, end = _start_uptime(adb, pid), result.status.get("last_transfer_uptime")
+    if started is not None and type(end) is int and end > 0 and started > end:
+        return "ram-new-process"
+    baseline = _cat(adb, f"{run_dir}/board-identity.start").split()
+    if (len(baseline) == 2 and baseline[0] == _process_identity(adb, pid)
+            and baseline[1] != _identity_hex(code, display)):
+        return "ram-changed"
+    return ""
+
+
+def dtu_operation_restored(adb) -> bool:
+    """Original service untraced and running, no debugger, no MQTT block."""
+    pid = _service_pid(adb)
+    if pid is None:
+        return False
+    state = adb.shell(
+        f"awk '/^State:/ {{s=$2}} /^TracerPid:/ {{t=$2}} END {{print s, t}}' /proc/{pid}/status 2>/dev/null || true"
+    ).split()
+    if len(state) != 2 or state[0] not in {"R", "S", "D", "I"} or state[1] != "0":
+        return False
+    if _debugger_processes(adb):
+        return False
+    rules = adb.shell("iptables -S OUTPUT 2>/dev/null || true")
+    if "rmnet_data0" in rules and "1883" in rules and "DROP" in rules:
+        return False
+    watchdogs = adb.shell("ps 2>/dev/null | awk '$4 == \"{helloworld}\" {print $1}' || true").split()
+    for wd in watchdogs:
+        wd_state = adb.shell(f"awk '/^State:/ {{print $2}}' /proc/{wd}/status 2>/dev/null || true").strip()
+        if wd_state not in {"R", "S", "D", "I"}:
+            return False
+    return True
+
+
+_RESOLVE_SCRIPT = r"""
+set -u
+RUN_DIR='{run_dir}'; LOCK='{base}/active.lock'; CL="$RUN_DIR/control.lock"; RUN='{run_id}'
+ident() {{ printf '%s:%s' "$1" "$(awk '{{print $22}}' /proc/$1/stat 2>/dev/null)"; }}
+boot=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+if ! mkdir "$CL" 2>/dev/null; then
+    read -r cl_id cl_boot cl_extra < "$CL/owner" 2>/dev/null || cl_id=
+    if test -n "$cl_id" && {{ test "$cl_boot" != "$boot" || test "$(ident "${{cl_id%%:*}}")" != "$cl_id"; }}; then
+        rm -f "$CL/owner"; rmdir "$CL" 2>/dev/null
+    fi
+    mkdir "$CL" 2>/dev/null || {{ echo FOXAIR_RESOLVE_BUSY; exit 3; }}
+fi
+printf '%s %s\n' "$(ident $$)" "$boot" > "$CL/owner"
+trap 'rm -f "$CL/owner"; rmdir "$CL" 2>/dev/null' EXIT
+test "$(sha256sum "$RUN_DIR/status.json" | awk '{{print toupper($1)}}')" = '{status_sha}' || {{ echo FOXAIR_RESOLVE_CHANGED; exit 4; }}
+alive() {{ case "$1" in ''|*[!0-9]*) return 1;; esac; tr '\000' ' ' < /proc/$1/cmdline 2>/dev/null | grep -q "dtu_ota_supervisor.sh.* run $RUN"; }}
+if test -d "$LOCK"; then
+    test "$(cat "$LOCK/run_id" 2>/dev/null)" = "$RUN" || {{ echo FOXAIR_RESOLVE_FOREIGN_LOCK; exit 5; }}
+    alive "$(cat "$LOCK/pid" 2>/dev/null)" && {{ echo FOXAIR_RESOLVE_RUNNER_ALIVE; exit 6; }}
+fi
+alive '{runner_pid}' && {{ echo FOXAIR_RESOLVE_RUNNER_ALIVE; exit 6; }}
+{require_no_debugger}
+test -s "$RUN_DIR/.resolve-status.json" && test -s "$RUN_DIR/.resolve-record.json" || {{ echo FOXAIR_RESOLVE_STAGING; exit 8; }}
+mv "$RUN_DIR/.resolve-record.json" "$RUN_DIR/resolution.json" || exit 9
+mv "$RUN_DIR/.resolve-status.json" "$RUN_DIR/status.json" || exit 9
+cp "$RUN_DIR/status.json" "$RUN_DIR/result.json.tmp.$$" && mv "$RUN_DIR/result.json.tmp.$$" "$RUN_DIR/result.json" || exit 9
+for p in /proc/[0-9]*; do
+    test "${{p##*/}}" = "$$" && continue
+    case "$(tr '\000' ' ' < $p/cmdline 2>/dev/null)" in *"busybox httpd -p 127.0.0.1:8081"*"-h $RUN_DIR/payload"*) kill -TERM "${{p##*/}}" 2>/dev/null;; esac
+done
+if test -d "$LOCK" && test "$(cat "$LOCK/run_id" 2>/dev/null)" = "$RUN"; then
+    rm -f "$LOCK/run_id" "$LOCK/pid" "$LOCK/started_at"; rmdir "$LOCK" 2>/dev/null
+fi
+test ! -d "$LOCK" || test "$(cat "$LOCK/run_id" 2>/dev/null)" != "$RUN" || {{ echo FOXAIR_RESOLVE_LOCK_KEPT; exit 10; }}
+echo FOXAIR_RESOLVE_OK
+"""
+
+def _no_debugger_script() -> str:
+    # The resolving shell's own command line never carries these patterns
+    # (it runs a pushed file), but skip $$ regardless.
+    return r"""for p in /proc/[0-9]*; do
+    test "${p##*/}" = "$$" && continue
+    case "$(tr '\000' ' ' < $p/cmdline 2>/dev/null)" in *gdbserver*|gdb\ *|*/gdb\ *|*' gdb '*) echo FOXAIR_RESOLVE_DEBUGGER; exit 7;; esac
+done
+for m in run.active transfer-started original-service-owns injection-started; do
+    test ! -e '""" + LEGACY_HOOK_STATE + r"""'/$m || { echo FOXAIR_RESOLVE_DEBUGGER; exit 7; }
+done"""
+
+_FAILURES = {
+    "FOXAIR_RESOLVE_BUSY": "Eine andere Abschluss- oder Wiederherstellungsaktion läuft gerade.",
+    "FOXAIR_RESOLVE_CHANGED": "Der Laufstatus hat sich inzwischen geändert. Bitte erneut prüfen.",
+    "FOXAIR_RESOLVE_FOREIGN_LOCK": "Die Sperre gehört inzwischen zu einem anderen Lauf.",
+    "FOXAIR_RESOLVE_RUNNER_ALIVE": "Der Updater-Prozess dieses Laufs läuft noch.",
+    "FOXAIR_RESOLVE_DEBUGGER": "Der Debugger hängt noch am Dienst. Bitte zuerst die DTU neu starten.",
+    "FOXAIR_RESOLVE_STAGING": "Die neuen Statusdateien konnten nicht übertragen werden.",
+    "FOXAIR_RESOLVE_LOCK_KEPT": "Die Sperre konnte nicht freigegeben werden.",
+}
+
+
+def _device_time(adb) -> int:
+    raw = adb.shell("date +%s 2>/dev/null || true").strip()
+    return int(raw) if raw.isdigit() else 0
+
+
+def _require_diagnostics(path: str | os.PathLike[str] | None) -> str:
+    if not path or not Path(path).is_file() or Path(path).stat().st_size == 0:
+        raise RunResolutionError("Vorher muss ein Diagnosepaket gesichert werden.")
+    return str(path)
+
+
+def _apply(adb, item: Assessment, new_status: dict[str, Any], record: dict[str, Any], *, no_debugger: bool) -> None:
+    run_dir = f"{REMOTE_BASE}/runs/{item.run_id}"
+    # The DTU re-checks this digest under the control lock before writing.
+    status_sha = _remote_sha256(adb, f"{run_dir}/status.json")
+    if not re.fullmatch(r"[0-9A-F]{64}", status_sha):
+        raise RunResolutionError("Der Laufstatus konnte nicht gelesen werden.")
+    with tempfile.TemporaryDirectory() as temp:
+        local_status = Path(temp) / "status.json"
+        local_record = Path(temp) / "record.json"
+        local_status.write_text(json.dumps(new_status, separators=(",", ":"), ensure_ascii=True) + "\n")
+        local_record.write_text(json.dumps(record, separators=(",", ":"), ensure_ascii=True) + "\n")
+        adb.push(local_status, f"{run_dir}/.resolve-status.json")
+        adb.push(local_record, f"{run_dir}/.resolve-record.json")
+        script = _RESOLVE_SCRIPT.format(
+            run_dir=run_dir, base=REMOTE_BASE, run_id=item.run_id, status_sha=status_sha,
+            runner_pid=item.status.get("runner_pid") if type(item.status.get("runner_pid")) is int else "",
+            require_no_debugger=_no_debugger_script() if no_debugger else ":",
+        )
+        # Multi-line logic travels as a file: single-line adb shell commands
+        # only, as everywhere else in the updater.
+        local_script = Path(temp) / "resolve.sh"
+        local_script.write_text(script, newline="\n")
+        adb.push(local_script, f"{run_dir}/.resolve.sh")
+    output = adb.shell(
+        f"SH=/system/bin/sh; test -x \"$SH\" || SH=/bin/sh; \"$SH\" '{run_dir}/.resolve.sh'; rm -f '{run_dir}/.resolve.sh'",
+        check=False)
+    if "FOXAIR_RESOLVE_OK" not in output:
+        adb.shell(f"rm -f '{run_dir}/.resolve-status.json' '{run_dir}/.resolve-record.json'", check=False)
+        for token, text in _FAILURES.items():
+            if token in output:
+                raise RunResolutionError(text)
+        raise RunResolutionError("Die DTU hat die Aktion nicht bestätigt. Nichts wurde freigegeben.")
+
+
+def complete_run(adb, run_id: str | None = None, *, diagnostics: str | os.PathLike[str] | None,
+                 display_wire: str | None = None) -> dict[str, Any]:
+    """Lauf nachträglich abschließen: only with proven mainboard success."""
+    diagnostics_path = _require_diagnostics(diagnostics)
+    item = assess(adb, run_id, display_wire=display_wire)
+    if item.blockers:
+        raise RunResolutionError(" ".join(item.blockers))
+    if not item.mainboard_confirmed:
+        raise RunResolutionError(
+            "Kein ausreichender Nachweis für den Mainboard-Erfolg "
+            f"(Stand: {item.evidence}). Ohne Nachweis bitte „Lauf verwerfen“ verwenden.")
+    item.dtu_operation_restored = dtu_operation_restored(adb)
+    now = _device_time(adb)
+    status = dict(item.status)
+    status.update({
+        "state": "completed", "phase": "mainboard-success", "terminal": True,
+        "result_type": "mainboard-success", "reason": "", "recovery": "completed",
+        "detail": ("Mainboard-Erfolg nachträglich bestätigt (" + item.evidence + ", Versionsquelle "
+                   + item.version_source + "). DTU-Betrieb wiederhergestellt: "
+                   + ("ja" if item.dtu_operation_restored else "nein") + "."),
+        "board_success_confirmed": True, "target_version_confirmed": True,
+        "target_version_source": item.version_source, "progress": 100,
+        "mainboard_evidence": item.evidence, "mainboard_version_source": item.version_source,
+        "dtu_restart_allowed": True, "dtu_operation_restored": item.dtu_operation_restored,
+        "updated_at": now or status.get("updated_at", 0), "resolved_by": "host-complete",
+    })
+    record = {"action": "complete", "run_id": item.run_id, "evidence": item.evidence,
+              "version_source": item.version_source, "board_identity": item.board_identity,
+              "display_wire": display_wire, "boot_id": item.current_boot, "device_time": now,
+              "diagnostics": Path(diagnostics_path).name, "updater": "v0.5.5"}
+    _apply(adb, item, status, record, no_debugger=False)
+    return {"ok": True, "result_type": "mainboard-success", **item.as_dict(),
+            "dtu_operation_restored": item.dtu_operation_restored}
+
+
+def discard_run(adb, run_id: str | None = None, *, diagnostics: str | os.PathLike[str] | None) -> dict[str, Any]:
+    """Lauf verwerfen: no success claim, diagnostics first, lock released."""
+    diagnostics_path = _require_diagnostics(diagnostics)
+    item = assess(adb, run_id)
+    if item.blockers:
+        raise RunResolutionError(" ".join(item.blockers))
+    if item.debugger_processes or item.hook_markers:
+        raise RunResolutionError(
+            "Der Debugger hängt noch am Dienst. Bitte zuerst die DTU neu starten, dann den Lauf verwerfen.")
+    now = _device_time(adb)
+    status = dict(item.status)
+    status.update({
+        "state": "failed", "phase": "discarded", "terminal": True, "result_type": "discarded",
+        "reason": "run_discarded",
+        "detail": "Lauf bewusst ohne Erfolgsmeldung verworfen; Diagnose gesichert. Mainboard-Stand: " + item.evidence + ".",
+        "mainboard_evidence": item.evidence, "mainboard_version_source": item.version_source,
+        "updated_at": now or status.get("updated_at", 0), "resolved_by": "host-discard",
+    })
+    record = {"action": "discard", "run_id": item.run_id, "evidence": item.evidence,
+              "boot_id": item.current_boot, "device_time": now,
+              "diagnostics": Path(diagnostics_path).name, "updater": "v0.5.5"}
+    _apply(adb, item, status, record, no_debugger=True)
+    return {"ok": True, "result_type": "discarded", **item.as_dict()}

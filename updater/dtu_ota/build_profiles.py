@@ -31,6 +31,10 @@ class DtuBuildProfile:
     board_ota_step: int
     uart_send_flag: int
     has_statistics_file: bool
+    # v0.5.5: C544 handler fields (otaDeviceInfo+0x235/+0x23E), written only
+    # by board_softcode_ver_handle, zero at process start (RE 76731be 13.2).
+    board_software_code: int = 0
+    board_software_version: int = 0
 
 
 V12 = DtuBuildProfile(
@@ -46,6 +50,8 @@ V12 = DtuBuildProfile(
     board_ota_step=0x98A94,
     uart_send_flag=0x930DC,
     has_statistics_file=True,
+    board_software_code=0x935E1,
+    board_software_version=0x935EA,
 )
 
 V10 = DtuBuildProfile(
@@ -61,6 +67,8 @@ V10 = DtuBuildProfile(
     board_ota_step=0x1292FC,
     uart_send_flag=0xA0728,
     has_statistics_file=False,
+    board_software_code=0xA0C7D,
+    board_software_version=0xA0C86,
 )
 
 KNOWN_BUILDS = (V12, V10)

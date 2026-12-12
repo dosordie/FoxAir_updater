@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 
 import foxair_updater_gui as base
 import foxair_updater_runner_gui as runner
+from updater.common.ota_completion_display import readiness_failure_text
 
 
 _FAILED_RUN_RE = re.compile(
@@ -411,7 +412,10 @@ class MainWindow(runner.MainWindow):
     def _friendly_failed_preflight(status: dict) -> str:
         reason = str(status.get("reason") or "")
         transfer_started = status.get("transfer_started") is True
-        if reason == "package_validation_failed":
+        readiness = readiness_failure_text(str(status.get("detail") or ""))
+        if readiness:
+            text = readiness
+        elif reason == "package_validation_failed":
             text = (
                 "Die Vorprüfung konnte nicht abgeschlossen werden. Möglicherweise ist auf dem "
                 "LTE-Modem noch ein unvollständiger vorheriger Updatezustand gespeichert."
@@ -480,7 +484,9 @@ class MainWindow(runner.MainWindow):
                 if "stale or ambiguous active lock blocks prepare" in error:
                     message = ("Ein früherer Update-Lauf ist noch nicht eindeutig abgeschlossen. "
                                "Bitte den gespeicherten Update-Status prüfen. "
-                               "Die Sicherheitsdaten bleiben erhalten.")
+                               "Die Sicherheitsdaten bleiben erhalten. In den Experteneinstellungen "
+                               "kann der Lauf mit „Lauf nachträglich abschließen“ (nur mit "
+                               "Erfolgsnachweis) oder „Lauf verwerfen“ beendet werden.")
                     self._flow_title = "Vorprüfung gesperrt"
                     self._set_step("runner-preflight-blocked", "warn", message)
                     self.runner_status_text.setText(message)
