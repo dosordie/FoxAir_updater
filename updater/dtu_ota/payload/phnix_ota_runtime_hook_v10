@@ -88,6 +88,19 @@ verify() {
     echo "verified service_pid=$PID watchdogs=$WDS sha256=$ACTUAL_SHA256"
 }
 
+# Research only (Issue #71), OFF unless an operator creates this file on the
+# DTU. GDB then writes every remote-protocol packet of the main/resume OTA
+# session to $STATE_DIR/gdb-remote-<session>.log. Breakpoints, the OTA command
+# script and every safety gate stay unchanged. The packet log can contain raw
+# service memory; enable it only on lab or own devices.
+GDB_REMOTE_LOG_ENABLE=/data/foxair_ota_runner/gdb-remote-log.enable
+
+gdb_remote_log_args() {
+    test -f "$GDB_REMOTE_LOG_ENABLE" || return 0
+    printf 'set remotelogfile %s\n' "$STATE_DIR/gdb-remote-$1.log" > "$STATE_DIR/gdb-remote-$1.gdb" 2>/dev/null || return 0
+    printf '%s\n' "-x $STATE_DIR/gdb-remote-$1.gdb"
+}
+
 start_debug_server() {
     LOG_PATH=$1
     if test -f /data/phnixIot4G.tls-lab; then
@@ -686,7 +699,7 @@ run_hook() {
     printf '{"phase":"attaching","terminal":false}\n' > "$STATUS"
     start_debug_server "$STATE_DIR/gdbserver.log"
     sleep 1
-    "$GDB_BIN" -q -batch -x "$GDB_SCRIPT" > "$STATE_DIR/gdb.log" 2>&1 &
+    "$GDB_BIN" -q -batch $(gdb_remote_log_args main) -x "$GDB_SCRIPT" > "$STATE_DIR/gdb.log" 2>&1 &
     echo $! > "$GDB_PID"
     GDB_RC=0
     wait "$(cat "$GDB_PID")" || GDB_RC=$?
@@ -721,7 +734,7 @@ resume_hook() {
     printf '{"phase":"resume-attaching","terminal":false}\n' > "$STATUS"
     start_debug_server "$STATE_DIR/gdbserver-resume.log"
     sleep 1
-    "$GDB_BIN" -q -batch -x "$GDB_SCRIPT" > "$STATE_DIR/gdb-resume.log" 2>&1 &
+    "$GDB_BIN" -q -batch $(gdb_remote_log_args resume) -x "$GDB_SCRIPT" > "$STATE_DIR/gdb-resume.log" 2>&1 &
     echo $! > "$GDB_PID"
     GDB_RC=0
     wait "$(cat "$GDB_PID")" || GDB_RC=$?

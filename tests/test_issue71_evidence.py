@@ -16,7 +16,7 @@ SUPERVISORS = [PAYLOAD / n for n in ("dtu_ota_supervisor.sh", "dtu_ota_superviso
 # Small real helpers every fragment may reach (identity, control lock).
 HELPERS = ["process_identity", "service_identity_current", "control_lock_owner",
            "control_lock_acquire", "control_lock_release", "control_lock_or_exit",
-           "capture_debugger_forensics"]
+           "capture_debugger_forensics", "capture_debugger_snapshot"]
 
 
 def function(source, name):
@@ -95,6 +95,7 @@ done
                 script = ("set -eux\nRUN_DIR=" + shlex.quote(temp)
                           + '\nHOOK_STATUS="$RUN_DIR/hook"\nHOOK_RUNTIME="$RUN_DIR"\n'
                           + 'CONTROL_LOCK="$RUN_DIR/control.lock" CONTROL_LOCK_HELD=false SERVICE_IDENTITY= STORED_SERVICE_PID=0 STORED_HOOK_PID=0\n'
+                          + 'FORENSICS_INTERVAL=0\n'
                           + setup + "\n"
                           + "\n".join(function(path.read_text(), n) for n in HELPERS + (["observe_board_events"] if "observe_completion" in names else []) + names) + body)
                 result = subprocess.run(["sh", "-c", script], capture_output=True, text=True, timeout=10)
@@ -487,6 +488,16 @@ cat "$RUN_DIR/debugger-forensics.txt"
             self.assertRegex(out, r"gdbserver pid=\d+[^\n]*\n(  [^\n]*\n)*?  State: T")
             self.assertIn("SigIgn:", out)
             self.assertIn("gdb.log: PHNIX later-c36e status=5", out)
+            # Three time-shifted snapshots, each with per-thread detail of the
+            # service, GDB and gdbserver (status, stat, wchan, syscall).
+            for n in (1, 2, 3):
+                self.assertIn(f"snapshot={n}/3", out)
+            self.assertEqual(out.count("reason=debugger_tracing_stalled"), 3)
+            for role in ("service", "gdb", "gdbserver"):
+                self.assertRegex(out, rf"  thread {role} tid=\d+\n    wchan [^\n]*\n    syscall [^\n]*\n    stat \d+ \(")
+            self.assertRegex(out, r"    status State:\s+T")
+            self.assertRegex(out, r"    status SigBlk:\s+[0-9a-f]{16}")
+            self.assertGreaterEqual(out.count("  thread service tid="), 3)
 
     @unittest.skipUnless(sys.platform.startswith("linux") and Path("/proc/self/cmdline").is_file(), "Linux procfs required")
     def test_cooperative_detach_interrupts_each_debugger_at_most_once(self):

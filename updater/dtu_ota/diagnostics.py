@@ -52,6 +52,12 @@ MAX_RUNTIME_LOG_BYTES = 512 * 1024
 LIVE_RUNTIME_TEXT_FILES = {
     "dtu-state/runtime/gdb.log": "/tmp/phnix_ota_hook/gdb.log",
     "dtu-state/runtime/gdbserver.log": "/tmp/phnix_ota_hook/gdbserver.log",
+    "dtu-state/runtime/gdb-resume.log": "/tmp/phnix_ota_hook/gdb-resume.log",
+    "dtu-state/runtime/gdbserver-resume.log": "/tmp/phnix_ota_hook/gdbserver-resume.log",
+    # Research only: exist only when /data/foxair_ota_runner/gdb-remote-log.enable
+    # was created on the DTU before the run (GDB remote-protocol packet logs).
+    "dtu-state/runtime/gdb-remote-main.log": "/tmp/phnix_ota_hook/gdb-remote-main.log",
+    "dtu-state/runtime/gdb-remote-resume.log": "/tmp/phnix_ota_hook/gdb-remote-resume.log",
 }
 
 TEXT_FILES = (
@@ -95,14 +101,57 @@ _SECRET_PATTERNS = (
     (re.compile(r'(?i)("?(?:device_secret|deviceSecret)"?\s*[:=]\s*"?)[^"\s,}]+'), r"\1<REDACTED>"),
     (re.compile(r'(?i)("?(?:product_key|productKey)"?\s*[:=]\s*"?)[^"\s,}]+'), r"\1<REDACTED>"),
     (re.compile(r'(?i)(\b(?:imei|iccid|ccid|deviceCode)\b\s*[:=]\s*"?)[0-9]{10,22}'), r"\1<REDACTED>"),
-    (re.compile(r'(?<![0-9])[0-9]{15,22}(?![0-9])'), "<REDACTED-ID>"),
 )
+
+# Long digit runs may be IMEI/ICCID/device IDs and are redacted everywhere ...
+_LONG_ID_RE = re.compile(r'(?<![0-9])[0-9]{15,22}(?![0-9])')
+_HEX_CHARS = frozenset("0123456789abcdefABCDEF")
+# ... except three narrowly defined procfs values that are pure kernel state
+# and essential for Issue #71 debugger forensics. Each exemption requires the
+# complete line prefix, so free text (host logs, MQTT payloads) never matches:
+#   "SigBlk:\t0000000000000000"      16-hex signal/capability mask
+#   "[<0000000000000000>] fn+0x..."  kernel stack address (/proc/.../stack)
+#   "123 (comm) S 1 2 ..."           numeric fields of /proc/<pid>/stat
+# An optional short lowercase tag ("status ", "stack ", "stat: ") as written
+# by the supervisor forensics and the runtime snapshot is allowed in front.
+_PROC_TAG = r'[ \t]*(?:[a-z]+:?[ \t]+)?'
+_PROC_MASK_PREFIX_RE = re.compile(
+    _PROC_TAG + r'(?:SigPnd|ShdPnd|SigBlk|SigIgn|SigCgt|CapInh|CapPrm|CapEff|CapBnd|CapAmb):[ \t]*'
+)
+_PROC_STACK_PREFIX_RE = re.compile(_PROC_TAG + r'\[<')
+_PROC_STACK_SUFFIX_RE = re.compile(r'>\] [A-Za-z_][\w.$]*\+0x[0-9a-f]+/0x[0-9a-f]+(?: \[[\w.-]+\])?[ \t]*\r?(?:\n|$)')
+_PROC_STAT_PREFIX_RE = re.compile(_PROC_TAG + r'[0-9]+ \([^()\n]{0,16}\) [A-Za-z] [0-9 -]*')
+
+
+def _procfs_kernel_value(text: str, start: int, end: int) -> bool:
+    line_start = text.rfind("\n", 0, start) + 1
+    token_start, token_end = start, end
+    while token_start > line_start and text[token_start - 1] in _HEX_CHARS:
+        token_start -= 1
+    while token_end < len(text) and text[token_end] in _HEX_CHARS:
+        token_end += 1
+    token = text[token_start:token_end]
+    prefix = text[line_start:token_start]
+    after = text[token_end:token_end + 1]
+    if len(token) == 16 and after in ("", "\n", "\r") and _PROC_MASK_PREFIX_RE.fullmatch(prefix):
+        return True
+    if (len(token) in (8, 16) and _PROC_STACK_PREFIX_RE.fullmatch(prefix)
+            and _PROC_STACK_SUFFIX_RE.match(text, token_end)):
+        return True
+    return (token.isdigit() and after in ("", " ", "\n", "\r")
+            and _PROC_STAT_PREFIX_RE.fullmatch(prefix) is not None)
+
+
+def _redact_long_id(match: re.Match[str]) -> str:
+    if _procfs_kernel_value(match.string, match.start(), match.end()):
+        return match.group(0)
+    return "<REDACTED-ID>"
 
 
 def redact_text(text: str) -> str:
     for pattern, replacement in _SECRET_PATTERNS:
         text = pattern.sub(replacement, text)
-    return text
+    return _LONG_ID_RE.sub(_redact_long_id, text)
 
 
 def safe_decode(data: bytes) -> str:
@@ -233,6 +282,29 @@ if [ -n "$SERVICE_PID" ]; then
   echo "=== /proc/$SERVICE_PID/stat ==="
   cat /proc/$SERVICE_PID/stat 2>/dev/null || true
 fi
+# Every thread of the service, GDB and gdbserver (Issue #71): the main thread
+# alone cannot show which LWP a stuck debugger pair is waiting for.
+SEEN=" "
+dump_threads() {
+  role=$1 pid=$2
+  case "$pid" in ''|*[!0-9]*) return 0 ;; esac
+  case "$SEEN" in *" $pid "*) return 0 ;; esac
+  SEEN="$SEEN$pid "
+  if [ ! -d "/proc/$pid/task" ]; then echo "=== threads $role pid=$pid: not running ==="; return 0; fi
+  echo "=== threads $role pid=$pid ==="
+  for task in /proc/$pid/task/*; do
+    [ -d "$task" ] || continue
+    echo "--- $role pid=$pid tid=${task##*/} ---"
+    echo "wchan: $(cat "$task/wchan" 2>/dev/null)"
+    echo "syscall: $(cat "$task/syscall" 2>/dev/null)"
+    echo "stat: $(cat "$task/stat" 2>/dev/null)"
+    cat "$task/status" 2>/dev/null || true
+    if [ -r "$task/stack" ]; then sed 's/^/stack /' "$task/stack" 2>/dev/null || true; fi
+  done
+}
+for pid in $(pidof phnixIot4G 2>/dev/null); do dump_threads service "$pid"; done
+for pid in $(cat /tmp/phnix_ota_hook/gdb.pid 2>/dev/null) $(pidof gdb gdb-multiarch 2>/dev/null); do dump_threads gdb "$pid"; done
+for pid in $(cat /tmp/phnix_ota_hook/gdbserver.pid 2>/dev/null) $(pidof gdbserver 2>/dev/null); do dump_threads gdbserver "$pid"; done
 echo "=== dmesg tail (last 400 lines) ==="
 dmesg 2>&1 | tail -n 400 2>/dev/null || true
 '''

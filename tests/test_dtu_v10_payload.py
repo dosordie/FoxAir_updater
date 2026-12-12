@@ -32,4 +32,6 @@ class V10PayloadTests(unittest.TestCase):
 
 # Reviewed Issue #71: opt-in QEMU observation, lab-only offline C544 symbol resolution
 # and the hook exit proof (record_hook_exit) used by late classify finalization.
-V12_HOOK_SHA256 = "a171b030af1d7432ab00338d90251e708ef8cf479f96439ee8d5f9b8090594f9"
+# 2026-12-12: opt-in research GDB remote-protocol log (gdb_remote_log_args); no
+# change without /data/foxair_ota_runner/gdb-remote-log.enable.
+V12_HOOK_SHA256 = "218f086e146e7ce378423a94da8a71fa54b3b2020ee4beed0e4b4f9ae332f157"

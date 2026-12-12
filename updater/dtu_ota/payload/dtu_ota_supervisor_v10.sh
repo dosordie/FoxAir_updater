@@ -1112,10 +1112,22 @@ EOF
 }
 
 capture_debugger_forensics() {
-    # Read-only snapshot for Issue #71 watchdog decisions: which side of the
+    # Read-only snapshots for Issue #71 watchdog decisions: which side of the
     # GDB <-> gdbserver pair is stuck. Never signals or changes any process.
+    # Several snapshots a few seconds apart show whether any thread still
+    # moves (wchan/syscall/stat counters) or the whole pair is deadlocked.
+    df_round=1
+    df_rounds=${FORENSICS_SNAPSHOTS:-3}
+    while test "$df_round" -le "$df_rounds"; do
+        test "$df_round" = 1 || sleep "${FORENSICS_INTERVAL:-5}"
+        capture_debugger_snapshot "$1" "$df_round" "$df_rounds"
+        df_round=$((df_round + 1))
+    done
+}
+
+capture_debugger_snapshot() {
     {
-        printf 'uptime=%s reason=%s service_pid=%s\n' "$(uptime_seconds)" "$1" "$SERVICE_PID"
+        printf 'uptime=%s reason=%s service_pid=%s snapshot=%s/%s\n' "$(uptime_seconds)" "$1" "$SERVICE_PID" "$2" "$3"
         for df_role in service gdb gdbserver; do
             case "$df_role" in
                 service) df_pid=$SERVICE_PID ;;
@@ -1127,6 +1139,19 @@ capture_debugger_forensics() {
             awk '/^(State|TracerPid|SigIgn|SigCgt|SigBlk|SigPnd|ShdPnd):/ {printf "  %s %s\n", $1, $2}' "/proc/$df_pid/status" 2>/dev/null || true
             printf '  syscall %s\n' "$(cat "/proc/$df_pid/syscall" 2>/dev/null || true)"
             printf '  children %s\n' "$(cat "/proc/$df_pid/task/$df_pid/children" 2>/dev/null || true)"
+            # Every thread: the main thread alone cannot show which LWP the
+            # debugger is waiting for (e.g. a breakpoint step-over).
+            for df_task in "/proc/$df_pid/task/"*; do
+                test -d "$df_task" || continue
+                printf '  thread %s tid=%s\n' "$df_role" "${df_task##*/}"
+                printf '    wchan %s\n' "$(cat "$df_task/wchan" 2>/dev/null || true)"
+                printf '    syscall %s\n' "$(cat "$df_task/syscall" 2>/dev/null || true)"
+                printf '    stat %s\n' "$(cat "$df_task/stat" 2>/dev/null || true)"
+                sed 's/^/    status /' "$df_task/status" 2>/dev/null || true
+                if test -r "$df_task/stack"; then
+                    sed 's/^/    stack /' "$df_task/stack" 2>/dev/null || true
+                fi
+            done
         done
         # gdbserver port 12345 = 0x3039: tx_queue:rx_queue per socket.
         awk 'NR > 1 && ($2 ~ /:3039$/ || $3 ~ /:3039$/) {printf "tcp %s %s st=%s queues=%s\n", $2, $3, $4, $5}' /proc/net/tcp 2>/dev/null || true

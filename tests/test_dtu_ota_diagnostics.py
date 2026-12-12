@@ -1,4 +1,7 @@
 import json
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -114,6 +117,37 @@ class DiagnosticBundleTests(unittest.TestCase):
         self.assertNotIn("key123", value)
         self.assertNotIn("860147058259753", value)
         self.assertNotIn("89330112407972705790", value)
+
+    def test_redaction_keeps_procfs_kernel_values_but_not_identifiers(self):
+        # Issue #71 forensics: signal masks, kernel stack addresses and
+        # /proc/<pid>/stat counters must survive, as written by the supervisor
+        # ("  SigBlk: ...", "    status SigBlk:\t...") and the runtime snapshot.
+        kept = (
+            "SigPnd:\t0000000000000000",
+            "  SigBlk: 0000000000000000",
+            "    status ShdPnd:\t0000000000000000",
+            "CapBnd:\t0000003fffffffff",
+            "stack [<0000000000000000>] ptrace_stop+0x1a4/0x220",
+            "    stack [<00000000>] do_signal_stop+0x9c/0x1f0",
+            "15548 (phnixIot4G) t 1 1 1 0 -1 1077936448 123 0 0 0 0 0 0 0 20 0 13 0 4096 112832512 1321 4294967295 1234567890123456",
+            "    stat 15817 (phnixIot4G) S 1 1 1 0 -1 1077936448 9 0 0 0 0 0 0 0 20 0 13 0 4096 1 1 4294967295 1234567890123456",
+        )
+        for line in kept:
+            with self.subTest(line=line):
+                self.assertEqual(redact_text(line + "\n"), line + "\n")
+        # Identifiers stay redacted, including look-alikes of the exempt forms.
+        leaked = (
+            "SigBlk:\t860147058259753",            # 15 digits: not a 16-hex mask
+            "[15:33:01] SigBlk: 8601470582597531",  # free text before the label
+            "SigBlk: 8601470582597531 imei",        # trailing text after the mask
+            "deviceCode 8601470582597531",
+            "[<8601470582597531>] free text",       # no kernel symbol+offset/size after it
+            "123 (86014705825975312) S 1",          # ID hidden in an over-long comm
+            "stat: 123 (x) S 1 imei 860147058259753",
+        )
+        for line in leaked:
+            with self.subTest(line=line):
+                self.assertIn("<REDACTED-ID>", redact_text(line))
 
     def test_bundle_uses_whitelist_and_includes_original_ota_info(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -244,3 +278,32 @@ class DiagnosticBundleTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(sys.platform.startswith("linux") and Path("/proc/self/task").is_dir() and shutil.which("sh"),
+                     "Linux procfs required")
+class RuntimeSnapshotThreadTests(unittest.TestCase):
+    def test_runtime_snapshot_dumps_every_thread_of_gdb_and_gdbserver(self):
+        from updater.dtu_ota.diagnostics import runtime_snapshot
+
+        with tempfile.TemporaryDirectory() as temp:
+            gdb_stand_in = subprocess.Popen(["sleep", "30"])
+            server_stand_in = subprocess.Popen(["sleep", "30"])
+            try:
+                Path(temp, "gdb.pid").write_text(f"{gdb_stand_in.pid}\n")
+                Path(temp, "gdbserver.pid").write_text(f"{server_stand_in.pid}\n")
+
+                class LocalAdb:
+                    def shell(self, command, check=False):
+                        command = command.replace("/tmp/phnix_ota_hook/", temp + "/")
+                        return subprocess.run(["sh", "-c", command], capture_output=True, text=True, timeout=30).stdout
+
+                out = runtime_snapshot(LocalAdb())
+            finally:
+                gdb_stand_in.kill(); server_stand_in.kill()
+                gdb_stand_in.wait(); server_stand_in.wait()
+        for role, proc in (("gdb", gdb_stand_in), ("gdbserver", server_stand_in)):
+            self.assertIn(f"=== threads {role} pid={proc.pid} ===", out)
+            self.assertIn(f"--- {role} pid={proc.pid} tid={proc.pid} ---", out)
+        self.assertRegex(out, r"wchan: [^\n]*\nsyscall: [^\n]*\nstat: \d+ \(sleep\) ")
+        self.assertRegex(out, r"\nSigBlk:\s+[0-9a-f]{16}\n")
