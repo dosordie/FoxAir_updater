@@ -48,7 +48,8 @@ def field_status(**changes):
     return status
 
 
-@unittest.skipUnless(shutil.which("sh") and os.name != "nt", "POSIX shell required")
+@unittest.skipUnless(shutil.which("sh") and os.name != "nt" and Path("/proc/self/stat").is_file()
+                     and BOOT, "POSIX shell and Linux procfs required (the DTU side is Linux)")
 class RunResolutionTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
