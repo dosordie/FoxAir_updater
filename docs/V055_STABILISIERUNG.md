@@ -114,11 +114,86 @@ ist im Lab für V1.0 nicht lesbar.
 
 ### Offene Punkte
 
-- Ein per Host abgeschlossener v0.5.4-Lauf lässt sich nicht über seinen
-  gepinnten v0.5.4-Supervisor aufräumen (`cleanup` kennt
-  `mainboard-success` dort nicht). Das Laufverzeichnis bleibt mit der Diagnose
-  liegen; die Sperre ist frei, neue Updates sind nicht blockiert. Unverändert
-  gelassen (keine neue Funktion).
+- Das Aufräumen eines per Host abgeschlossenen v0.5.4-Laufs ist inzwischen
+  gelöst, siehe „Nachtrag: Aufräumen …“ unten.
 - Nur auf echter Hardware prüfbar: Prozessprüfung mit der originalen
   DTU-Shell, Watchdog/MQTT der Betriebsanzeige, RAM-Version unter V1.0,
   Board-Fenster nach einem echten DTU-Neustart.
+
+## Nachtrag: Aufräumen vom Host aufgelöster Läufe
+
+Ein Supervisor, der in einem älteren Lauf festgeschrieben ist (v0.5.4), kennt
+die Ergebnisse `mainboard-success` und `discarded` nicht und verweigert das
+Aufräumen. Der bestehende Host-Weg für verworfene Läufe
+(`cleanup_discarded`) ist deshalb zu `cleanup_host_resolved` erweitert, der
+alte Name bleibt erhalten. `client.cleanup` nimmt ihn automatisch für alle
+Läufe mit `resolved_by` = `host-complete` oder `host-discard`. Eine neue
+Bedienung gibt es nicht, der normale Ablauf „Bestätigen und aufräumen“ bleibt.
+
+Aufgeräumt wird nur, wenn alles passt:
+
+- Status abgeschlossen; Ergebnis, `resolved_by` und `resolution.json` (Aktion,
+  Lauf) passen zueinander.
+- Der Lauf ist bestätigt (`acknowledged`, wie beim Supervisor).
+- Kein Runner des Laufs läuft, und der Lauf hält die Update-Sperre nicht.
+
+Entfernt werden nur das Laufverzeichnis und ein auf diesen Lauf zeigendes
+`last_run_id`. OTA_INFO bleibt unberührt.
+
+Tests: Unit-Tests für abgeschlossene und verworfene Läufe (ohne Bestätigung
+abgelehnt, falsche `resolution.json` abgelehnt, nicht vom Host aufgelöster
+Lauf abgelehnt, Routing im Client). Lab V1.2: v0.5.4-Lauf mit Hook-Abbruch
+nach C36E 3, späte C36E 5, Abschluss mit RAM-Version (neuer Prozess).
+Aufräumen vor der Bestätigung wurde abgelehnt, danach wurde der Lauf entfernt.
+`last_run_id` wurde entfernt, der OTA_INFO-Hash blieb unverändert.
+
+## Nachtrag: Absicherung der RAM-Adressen der Bereitschaftsprüfung
+
+Seit v0.5.4 prüft der Supervisor vor dem Hook-Start vier Werte
+(Laufschritt 11, DTU-Status 4, Board-Schritt 12, UART-Sendeflag 0). Diese
+Werte wurden im Feldlauf vom 12.12. auf echter V1.2-Hardware passiert. Neu in
+v0.5.5 sind der frühe Preflight (Code 144) und fünf Leerlauf-Flags.
+
+### Statisch (beide Binaries, ELF mit Symbolen, nicht PIE)
+
+| Prüfwert | V1.2 | V1.0 | Zugriffe (gleiche Funktionen in V1.0 und V1.2) |
+|---|---|---|---|
+| Laufschritt | `app+7` | `app+9` | `get/set_dtu_run_step` |
+| DTU-Status | `app+8` | `app+10` | `get/set_dtu_sta` |
+| Board-Schritt | `ota_info+0x18` | `ota_info+0x18` | `get/set_board_ota_step` |
+| UART-Sendeflag | `isSendFlag` | `isSendFlag` | – |
+| Leerlauf | `ota_info+0x00` | `ota_info+0x00` | DTU-/Board-OTA-Handler (`down_dtu_ota_url_handle`, `board_is_allow_upg_handle`, `dtu_upgrade_pro` …) |
+| Leerlauf | `ota_info+0x0A` | `ota_info+0x0A` | `dev_otavercode_compare`, `down_board_ota_url_handle` |
+| Leerlauf | `ota_info+0x16` | `ota_info+0x16` | `board_is_allow_upg_handle`, `board_updata_bin_handle`, `dtu_upgrade_pro` … |
+| Leerlauf | `app+0`, `app+1` | `app+2`, `app+3` | `board_is_allow_upg_handle`, `dtu_upgrade_pro`, `board_softcode_ver_handle` … |
+
+Die `app`-Struktur ist in V1.0 kleiner (84 statt 112 Byte), und die ersten
+Felder sind um 2 Byte verschoben. Alle Adressen treffen in beiden Versionen
+Felder, die von denselben benannten Funktionen gelesen und geschrieben werden
+(Auswertung der `movw/movt`-Zugriffe in der Disassemblierung). Die
+Identitätsfelder für C544 liegen in beiden bei `otaDeviceInfo+0x235/+0x23E`.
+
+### Dynamisch (originaler Cloud-OTA im Lab, ohne GDB-Stopp, ohne künstliche Werte)
+
+`foxair-fake-adbctl native-ota V1.2` und `V1.0`, kompletter V3.4-Transfer
+(289806 Byte, C36E 3/5 bestätigt). Die neun Werte wurden während des Laufs
+alle 0,3 s nur lesend mitgeschrieben. Beide Versionen verhielten sich gleich:
+
+1. Start: Laufschritt 0→4→5→7→11, DTU-Status 2→3→4, Board-Schritt 0→12.
+   Danach stand das Leerlauf-Tupel aus eigener Initialisierung des Dienstes
+   (11/4/12/0, alle Flags 0).
+2. OTA-Angebot: `ota_info+0x16` 0→2, dann 1; Board-Schritt 12→6; das
+   UART-Sendeflag wechselt während der Übertragung ständig.
+3. Ende: Board-Schritt zurück auf 12; `ota_info+0x16` erst etwa 15–18 s später
+   wieder 0. Erst ab dann meldet die Prüfung „bereit“.
+
+`ota_info+0x00/+0x0A` und `app+0/+1` (V1.0 `+2/+3`) blieben in diesem
+Board-OTA durchgehend 0. Sie gehören laut statischer Analyse zum DTU-eigenen
+OTA bzw. zur Zulassungsantwort des Boards und waren hier nicht aktiv. Für
+sie gilt nur der statische Nachweis.
+
+Ergebnis: Die Adressen stimmen in beiden Versionen, und die Werte haben im
+Ruhezustand die erwarteten Leerlaufwerte. Während eines Board-OTA meldet die
+Prüfung zuverlässig „nicht bereit“. Auf echter Hardware bleibt nur zu
+bestätigen, dass der Ruhezustand dort genauso aussieht. Liefe das schief,
+würde nichts starten (Code 144).

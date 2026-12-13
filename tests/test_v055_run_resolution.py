@@ -283,9 +283,41 @@ class RunResolutionTests(unittest.TestCase):
         self.enterContext(mock.patch.object(rr, "_process_guard_script", lambda run_dir: ":"))
         rr.discard_run(self.adb, diagnostics=self.diag)
         (self.base / "last_run_id").write_text(RUN + "\n")
+        with self.assertRaisesRegex(rr.RunResolutionError, "bestätigt"):
+            rr.cleanup_discarded(self.adb, RUN)
+        (self.run_dir / "acknowledged").touch()
         self.assertTrue(rr.cleanup_discarded(self.adb, RUN)["cleaned"])
         self.assertFalse(self.run_dir.exists())
         self.assertFalse((self.base / "last_run_id").exists())
+
+    def test_host_completed_run_is_cleaned_by_the_host(self):
+        # v0.5.4 supervisors refuse 'mainboard-success'; the host cleans up
+        # exactly the runs it resolved, after the acknowledgement.
+        self.enterContext(mock.patch.object(rr, "_process_guard_script", lambda run_dir: ":"))
+        rr.complete_run(self.adb, diagnostics=self.diag)
+        (self.base / "last_run_id").write_text(RUN + "\n")
+        with self.assertRaisesRegex(rr.RunResolutionError, "bestätigt"):
+            rr.cleanup_host_resolved(self.adb, RUN)
+        (self.run_dir / "acknowledged").touch()
+        record = json.loads((self.run_dir / "resolution.json").read_text())
+        (self.run_dir / "resolution.json").write_text(json.dumps({**record, "action": "discard"}))
+        with self.assertRaises(rr.RunResolutionError):
+            rr.cleanup_host_resolved(self.adb, RUN)
+        (self.run_dir / "resolution.json").write_text(json.dumps(record))
+        ota = self.base.parent / "phnixIot_device_OTA_INFO"
+        before = ota.read_bytes() if ota.exists() else None
+        self.assertTrue(rr.cleanup_host_resolved(self.adb, RUN)["cleaned"])
+        self.assertFalse(self.run_dir.exists())
+        self.assertFalse((self.base / "last_run_id").exists())
+        self.assertEqual(ota.read_bytes() if ota.exists() else None, before)
+
+    def test_host_cleanup_refuses_runs_the_host_did_not_resolve(self):
+        self.write_status(field_status(state="completed", phase="mainboard-success", terminal=True,
+                                       result_type="mainboard-success"))
+        (self.run_dir / "acknowledged").touch()
+        with self.assertRaises(rr.RunResolutionError):
+            rr.cleanup_host_resolved(self.adb, RUN)
+        self.assertTrue(self.run_dir.exists())
 
     def test_live_runner_or_foreign_lock_blocks(self):
         runner = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)",
@@ -578,7 +610,7 @@ class ClientCleanupRoutingTests(unittest.TestCase):
         calls = []
         with mock.patch.object(client_mod.DtuOtaClient, "status",
                                lambda self, run_id, reconcile=True: {"result_type": "discarded", "resolved_by": "host-discard"}), \
-                mock.patch.object(rr, "cleanup_discarded", lambda adb, run_id: calls.append(run_id)), \
+                mock.patch.object(rr, "cleanup_host_resolved", lambda adb, run_id: calls.append(run_id)), \
                 mock.patch.object(client_mod.DtuOtaClient, "_lifecycle", lambda *a: calls.append("supervisor")):
             client.cleanup(RUN)
         self.assertEqual(calls, [RUN])
@@ -587,6 +619,13 @@ class ClientCleanupRoutingTests(unittest.TestCase):
                 mock.patch.object(client_mod.DtuOtaClient, "_lifecycle", lambda *a: calls.append("supervisor")):
             client.cleanup(RUN)
         self.assertEqual(calls, [RUN, "supervisor"])
+        with mock.patch.object(client_mod.DtuOtaClient, "status",
+                               lambda self, run_id, reconcile=True: {"result_type": "mainboard-success",
+                                                                     "resolved_by": "host-complete"}), \
+                mock.patch.object(rr, "cleanup_host_resolved", lambda adb, run_id: calls.append("host:" + run_id)), \
+                mock.patch.object(client_mod.DtuOtaClient, "_lifecycle", lambda *a: calls.append("supervisor")):
+            client.cleanup(RUN)
+        self.assertEqual(calls, [RUN, "supervisor", "host:" + RUN])
 
 
 class CompletionDisplayV055Tests(unittest.TestCase):

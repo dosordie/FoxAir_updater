@@ -821,21 +821,32 @@ def discard_run(adb, run_id: str | None = None, *, diagnostics: str | os.PathLik
     return {"ok": True, "result_type": "discarded", **item.as_dict()}
 
 
-def cleanup_discarded(adb, run_id: str) -> dict[str, Any]:
-    """Remove a run that was discarded on the host (diagnostics already saved).
+_HOST_RESOLUTIONS = {
+    "host-discard": ("discarded", "discard"),
+    "host-complete": ("mainboard-success", "complete"),
+}
 
-    v0.5.4 and early v0.5.5 supervisors pinned in a run refuse to clean up
-    ``discarded``, so this host-side path handles exactly the runs that
-    ``discard_run`` resolved, and nothing else.
+
+def cleanup_host_resolved(adb, run_id: str) -> dict[str, Any]:
+    """Remove a run that the host resolved (diagnostics saved before resolving).
+
+    Supervisors pinned in older runs do not know the host results
+    (v0.5.4 refuses ``mainboard-success`` and ``discarded``), so the host
+    removes exactly the runs that ``complete_run``/``discard_run`` resolved,
+    after the usual acknowledgement, and nothing else. Only the run
+    directory and a matching ``last_run_id`` are removed.
     """
     run_id = _run_id(run_id)
     run_dir = f"{REMOTE_BASE}/runs/{run_id}"
     status = _json(adb, f"{run_dir}/status.json")
     record = _json(adb, f"{run_dir}/resolution.json")
-    if (status.get("run_id") != run_id or status.get("terminal") is not True
-            or status.get("result_type") != "discarded" or status.get("resolved_by") != "host-discard"
-            or record.get("action") != "discard" or record.get("run_id") != run_id):
-        raise RunResolutionError("Nur bewusst verworfene Läufe können hier aufgeräumt werden.")
+    expected = _HOST_RESOLUTIONS.get(str(status.get("resolved_by") or ""))
+    if (expected is None or status.get("run_id") != run_id or status.get("terminal") is not True
+            or status.get("result_type") != expected[0]
+            or record.get("action") != expected[1] or record.get("run_id") != run_id):
+        raise RunResolutionError("Nur vom Updater abgeschlossene oder verworfene Läufe können hier aufgeräumt werden.")
+    if "FOXAIR_ACK" not in adb.shell(f"test -f '{run_dir}/acknowledged' && echo FOXAIR_ACK", check=False):
+        raise RunResolutionError("Der Lauf wurde noch nicht bestätigt.")
     if _runner_alive(adb, status.get("runner_pid"), run_id):
         raise RunResolutionError("Der Updater-Prozess dieses Laufs läuft noch.")
     if _cat(adb, f"{REMOTE_BASE}/active.lock/run_id").strip() == run_id:
@@ -849,3 +860,7 @@ def cleanup_discarded(adb, run_id: str) -> dict[str, Any]:
     if "FOXAIR_CLEANUP_OK" not in output:
         raise RunResolutionError("Das Laufverzeichnis konnte nicht entfernt werden.")
     return {"ok": True, "run_id": run_id, "cleaned": True}
+
+
+# Earlier name, kept for callers of the discard-only version.
+cleanup_discarded = cleanup_host_resolved
