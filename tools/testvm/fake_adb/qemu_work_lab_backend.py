@@ -763,6 +763,32 @@ def _runner_recovery_netns_pid() -> int | None:
     return None
 
 
+def _runner_prestart_netns_pid() -> int | None:
+    """Return the live supervisor waiting for its controlled pre-update restart.
+
+    With "restart service before update" the productive supervisor kills the
+    idle service itself and then attaches its runtime hook to the replacement.
+    The replacement must therefore come up in the supervisor's network
+    namespace, or the hook cannot reach the QEMU GDB stub on 127.0.0.1.
+    """
+    for status_path in _runner_status_candidates():
+        try:
+            status = json.loads(status_path.read_text(encoding="utf-8"))
+            pid = int(status.get("runner_pid", 0))
+            cmdline = Path(f"/proc/{pid}/cmdline").read_bytes()
+        except (OSError, TypeError, ValueError, json.JSONDecodeError):
+            continue
+        if (
+            pid > 1
+            and status.get("terminal") is False
+            and status.get("phase") == "service-restart-wait"
+            and b"dtu_ota_supervisor" in cmdline
+            and Path(f"/proc/{pid}/ns/net").exists()
+        ):
+            return pid
+    return None
+
+
 def _restart_context() -> tuple[str, str]:
     """Return the currently selected lab path without changing persistent state."""
     try:
@@ -922,7 +948,9 @@ def _service_watchdog_transition(
                         reuse_netns_pid=recovery_pid,
                     )
         elif observed and not _intentional_stop_active():
-            _schedule_idle_service_restart(observed)
+            _schedule_idle_service_restart(
+                observed, reuse_netns_pid=_runner_prestart_netns_pid(),
+            )
         return ()
     return observed
 

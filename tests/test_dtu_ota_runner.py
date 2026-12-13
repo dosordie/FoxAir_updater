@@ -274,6 +274,7 @@ class DtuOtaPackageTests(unittest.TestCase):
         with (
             mock.patch.object(qemu_work_lab_backend, "_ota_restart_blocked", return_value=False),
             mock.patch.object(qemu_work_lab_backend, "_intentional_stop_active", return_value=False),
+            mock.patch.object(qemu_work_lab_backend, "_runner_prestart_netns_pid", return_value=None),
             mock.patch.object(
                 qemu_work_lab_backend, "_schedule_idle_service_restart",
             ) as restart,
@@ -282,7 +283,20 @@ class DtuOtaPackageTests(unittest.TestCase):
             self.assertEqual(observed, (4100,))
             observed = qemu_work_lab_backend._service_watchdog_transition(observed, ())
             self.assertEqual(observed, ())
-            restart.assert_called_once_with((4100,))
+            restart.assert_called_once_with((4100,), reuse_netns_pid=None)
+
+        # Controlled restart before an update: the replacement must come up in
+        # the waiting supervisor's network namespace (its hook needs the stub).
+        with (
+            mock.patch.object(qemu_work_lab_backend, "_ota_restart_blocked", return_value=False),
+            mock.patch.object(qemu_work_lab_backend, "_intentional_stop_active", return_value=False),
+            mock.patch.object(qemu_work_lab_backend, "_runner_prestart_netns_pid", return_value=4321),
+            mock.patch.object(
+                qemu_work_lab_backend, "_schedule_idle_service_restart",
+            ) as restart,
+        ):
+            qemu_work_lab_backend._service_watchdog_transition((4100,), ())
+            restart.assert_called_once_with((4100,), reuse_netns_pid=4321)
 
         with (
             mock.patch.object(qemu_work_lab_backend, "_ota_restart_blocked", return_value=True),
