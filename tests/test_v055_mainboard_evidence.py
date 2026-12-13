@@ -227,7 +227,7 @@ class StaleHookMarkerTests(unittest.TestCase):
                           + "awk() { case \"$*\" in *TracerPid*) echo \"$TRACER\";; *) command awk \"$@\";; esac; }\n"
                           + "DBG=no TRACER=0\n"
                           + "".join(function(source, n) for n in
-                                    ("hook_runtime_markers_present", "hook_process_running", "hook_runtime_stale",
+                                    ("hook_runtime_markers_present", "hook_argv_is_hook", "hook_process_running", "hook_runtime_stale",
                                      "archive_stale_hook_runtime"))
                           + "check() { if hook_runtime_markers_present; then hook_runtime_stale 4242 && archive_stale_hook_runtime || return 72; fi; return 0; }\n"
                           + "expect() { set +e; check; rc=$?; set -e; test \"$rc\" = \"$1\" || { echo \"rc=$rc want $1\"; exit 1; }; }\n"

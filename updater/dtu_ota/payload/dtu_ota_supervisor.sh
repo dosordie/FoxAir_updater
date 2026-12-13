@@ -1942,24 +1942,28 @@ hook_runtime_markers_present() {
     return 1
 }
 
-hook_process_running() {
-    # A hook process executes the hook script itself: the first argument
-    # that is not an interpreter (sh, busybox, qemu-*) names it, as in
+hook_argv_is_hook() {
+    # stdin: one argument per line.  The first argument that is not an
+    # interpreter (sh, busybox, qemu-*) must name the hook script, as in
     # "sh <run>/payload/runtime_hook ...".  A command line that only mentions
     # the name elsewhere ("sh -c" strings, cat/tail of the file) is no hook.
-    # Cheap pre-filter, then the exact check.
+    # Kept outside any $( ) so that every POSIX shell parses the case.
+    while IFS= read -r ha_arg || test -n "$ha_arg"; do
+        case "${ha_arg##*/}" in
+            qemu-*|busybox|toybox|sh|ash|bash|dash|mksh) continue ;;
+            runtime_hook|phnix_ota_runtime_hook|phnix_ota_runtime_hook_v10|.phnix_ota_runtime_hook.new) return 0 ;;
+        esac
+        return 1
+    done
+    return 1
+}
+
+hook_process_running() {
+    # Cheap pre-filter on the joined command line, then the exact check.
     for hp in /proc/[0-9]*; do
         test "${hp##*/}" = "$$" && continue
         case "$(tr '\000' ' ' 2>/dev/null < "$hp/cmdline" || true)" in *runtime_hook*) ;; *) continue ;; esac
-        hp_hit=$(tr '\000' '\n' 2>/dev/null < "$hp/cmdline" | head -n 4 | sed 's#.*/##' |
-            while IFS= read -r hp_arg || test -n "$hp_arg"; do
-                case "$hp_arg" in
-                    qemu-*|busybox|toybox|sh|ash|bash|dash|mksh) continue ;;
-                    runtime_hook|phnix_ota_runtime_hook|phnix_ota_runtime_hook_v10|.phnix_ota_runtime_hook.new) echo hook ;;
-                esac
-                break
-            done)
-        test -n "$hp_hit" && return 0
+        tr '\000' '\n' 2>/dev/null < "$hp/cmdline" | head -n 4 | hook_argv_is_hook && return 0
     done
     return 1
 }

@@ -323,8 +323,11 @@ class MainWindow(traffic.MainWindow):
             return
         display_wire = None
         if action == "complete":
+            if item.get("mainboard_confirmed") and not item.get("can_complete"):
+                QMessageBox.warning(self, title, "\n".join(facts) + "\n\n„Lauf abschließen“ ist gerade nicht möglich.")
+                return
             if not item.get("mainboard_confirmed"):
-                if item.get("evidence") != "c36e5":
+                if item.get("evidence") != "c36e5" or item.get("ram_conflict"):
                     QMessageBox.warning(
                         self, title, "\n".join(facts) + "\n\nDer Mainboard-Erfolg ist nicht nachgewiesen. "
                         "Ohne Nachweis kann der Lauf nur verworfen werden.")
@@ -338,6 +341,9 @@ class MainWindow(traffic.MainWindow):
                 display_wire = version.strip()
             question = "\n".join(facts) + "\n\nDiagnosepaket sichern, Mainboard-Erfolg eintragen und die alte Sperre freigeben?"
         else:
+            if not item.get("can_discard"):
+                QMessageBox.warning(self, title, "\n".join(facts) + "\n\n„Lauf verwerfen“ ist gerade nicht möglich.")
+                return
             if item.get("mainboard_confirmed"):
                 facts.append("Hinweis: Der Mainboard-Erfolg ist nachgewiesen. Empfohlen ist „Lauf abschließen“.")
             question = "\n".join(facts) + "\n\nDiagnosepaket sichern und den Lauf ohne Erfolgsmeldung verwerfen?"

@@ -127,13 +127,36 @@ class RunResolutionTests(unittest.TestCase):
         self.assertFalse(self.status()["terminal"])
 
     def test_c36e5_without_version_needs_display_fallback(self):
+        # Same boot, unchanged old process: its RAM may still hold the old
+        # version, so it is no reliable RAM proof and the display decides.
+        self.write_status(field_status(boot_id=BOOT))
         self.ram = ("82400644", "V2.1")
+        self.enterContext(mock.patch.object(rr, "_start_uptime", lambda adb, pid: 100))
         with self.assertRaises(rr.RunResolutionError):
             rr.complete_run(self.adb, diagnostics=self.diag)
         with self.assertRaises(rr.RunResolutionError):
             rr.complete_run(self.adb, diagnostics=self.diag, display_wire="0034")
         result = rr.complete_run(self.adb, diagnostics=self.diag, display_wire="0035")
         self.assertEqual(result["version_source"], "display")
+
+    def test_fresh_contradicting_ram_version_blocks_display(self):
+        # After a DTU restart the service freshly reports another version:
+        # a manual display confirmation must not overrule it.
+        self.ram = ("82400644", "V3.3")
+        item = rr.assess(self.adb, display_wire="0035")
+        self.assertEqual(item.evidence, "c36e5")
+        self.assertTrue(item.ram_conflict)
+        with self.assertRaises(rr.RunResolutionError):
+            rr.complete_run(self.adb, diagnostics=self.diag, display_wire="0035")
+        # Same in the run's boot with a process started after the transfer.
+        self.write_status(field_status(boot_id=BOOT))
+        with mock.patch.object(rr, "_start_uptime", lambda adb, pid: 3000):
+            self.assertTrue(rr.assess(self.adb, display_wire="0035").ram_conflict)
+        # No RAM report at all: the display stays the fallback.
+        self.write_status(field_status())
+        self.ram = None
+        item = rr.assess(self.adb, display_wire="0035")
+        self.assertEqual((item.evidence, item.version_source, item.ram_conflict), ("c36e5-version", "display", False))
 
     def test_c544_substitute_without_c36e5(self):
         (self.run_dir / "hook-status.json.c36e").write_text("1 12\n2 12\n3 12\n")
@@ -198,8 +221,7 @@ class RunResolutionTests(unittest.TestCase):
     def test_discard_never_claims_success_and_keeps_ota_info(self):
         self.ram = None
         # Scan only the sandbox markers, not unrelated host processes.
-        marker_only = rr._no_debugger_script().split("done\n", 1)[1]
-        self.enterContext(mock.patch.object(rr, "_no_debugger_script", lambda: marker_only))
+        self.enterContext(mock.patch.object(rr, "_process_guard_script", lambda run_dir: ":"))
         result = rr.discard_run(self.adb, diagnostics=self.diag)
         status = self.status()
         self.assertEqual((status["terminal"], status["result_type"], status["state"]), (True, "discarded", "failed"))
@@ -235,16 +257,15 @@ class RunResolutionTests(unittest.TestCase):
         self.ram = None
         self.write_status(field_status(boot_id=BOOT))
         (self.hook_state / "run.active").write_text("")
-        marker_only = rr._no_debugger_script().split("done\n", 1)[1]
-        self.enterContext(mock.patch.object(rr, "_no_debugger_script", lambda: marker_only))
-        with mock.patch.object(rr, "_hook_processes", lambda adb: ["77 sh phnix_ota_runtime_hook"]), \
+        self.enterContext(mock.patch.object(rr, "_process_guard_script", lambda run_dir: ":"))
+        with mock.patch.object(rr, "_scan_processes", lambda adb, run_dir: [("77", "hook")]), \
                 mock.patch.object(rr, "_service_traced", lambda adb: False):
             self.assertFalse(rr.assess(self.adb).can_discard)
-        with mock.patch.object(rr, "_hook_processes", lambda adb: []), \
+        with mock.patch.object(rr, "_scan_processes", lambda adb, run_dir: []), \
                 mock.patch.object(rr, "_service_traced", lambda adb: True):
             with self.assertRaises(rr.RunResolutionError):
                 rr.discard_run(self.adb, diagnostics=self.diag)
-        with mock.patch.object(rr, "_hook_processes", lambda adb: []), \
+        with mock.patch.object(rr, "_scan_processes", lambda adb, run_dir: []), \
                 mock.patch.object(rr, "_service_traced", lambda adb: False):
             item = rr.assess(self.adb)
             self.assertTrue(item.stale_hook_markers and item.can_discard)
@@ -259,8 +280,7 @@ class RunResolutionTests(unittest.TestCase):
         with self.assertRaises(rr.RunResolutionError):
             rr.cleanup_discarded(self.adb, RUN)
         self.ram = None
-        marker_only = rr._no_debugger_script().split("done\n", 1)[1]
-        self.enterContext(mock.patch.object(rr, "_no_debugger_script", lambda: marker_only))
+        self.enterContext(mock.patch.object(rr, "_process_guard_script", lambda run_dir: ":"))
         rr.discard_run(self.adb, diagnostics=self.diag)
         (self.base / "last_run_id").write_text(RUN + "\n")
         self.assertTrue(rr.cleanup_discarded(self.adb, RUN)["cleaned"])
@@ -288,7 +308,7 @@ class RunResolutionTests(unittest.TestCase):
 
         def racing_push(local, remote):
             original_push(local, remote)
-            if remote.endswith(".resolve.sh"):
+            if "/.resolve." in remote and remote.endswith(".sh"):
                 self.write_status(field_status(detail="changed meanwhile"))
 
         self.adb.push = racing_push
@@ -311,6 +331,191 @@ class RunResolutionTests(unittest.TestCase):
         rr.complete_run(self.adb, diagnostics=self.diag)
         self.assertFalse((self.base / "active.lock").exists())
 
+    # --- v0.5.5 stabilisation: discard window, process guard, races -------
+
+    def window_setup(self, **changes):
+        """Transfer complete, C36E 3 only: the board may still install."""
+        self.ram = None
+        (self.run_dir / "hook-status.json.c36e").write_text("1 12\n2 12\n3 12\n")
+        self.write_status(field_status(c36e_event_count=3, **changes))
+        self.ota_info = Path(self.temp.name) / "OTA_INFO"
+        self.set_ota_counters(292986, 292986)
+        self.uptime = 5000
+        self.enterContext(mock.patch.object(rr, "OTA_INFO_PATH", str(self.ota_info)))
+        self.enterContext(mock.patch.object(rr, "_uptime", lambda adb: self.uptime))
+        self.enterContext(mock.patch.object(rr, "_process_guard_script", lambda run_dir: ":"))
+
+    def set_ota_counters(self, offset, length):
+        self.ota_info.write_bytes(b"\0" * 212 + offset.to_bytes(4, "little") + length.to_bytes(4, "little"))
+
+    def test_discard_waits_for_the_board_window_after_a_reboot(self):
+        self.window_setup()  # run from an earlier boot: no usable uptime
+        item = rr.assess(self.adb)
+        self.assertEqual((item.evidence, item.discard_wait_remaining, item.can_discard), ("c36e3", 900, False))
+        with self.assertRaises(rr.RunResolutionError):
+            rr.discard_run(self.adb, diagnostics=self.diag)
+        self.uptime += 600
+        self.assertEqual(rr.assess(self.adb).discard_wait_remaining, 300)
+        # The DTU wall clock (1980) is never part of the calculation.
+        with mock.patch.object(rr, "_device_time", lambda adb: 315532800):
+            self.assertEqual(rr.assess(self.adb).discard_wait_remaining, 300)
+        self.uptime += 300
+        self.assertEqual(rr.assess(self.adb).discard_wait_remaining, 0)
+        rr.discard_run(self.adb, diagnostics=self.diag)
+        self.assertEqual(self.status()["result_type"], "discarded")
+        self.assertFalse((self.base / "active.lock").exists())
+
+    def test_window_restarts_on_reboot_or_ota_info_progress(self):
+        self.window_setup()
+        rr.assess(self.adb)
+        self.uptime += 800
+        self.assertEqual(rr.assess(self.adb).discard_wait_remaining, 100)
+        # Progress written by the original service itself restarts the window.
+        self.set_ota_counters(100800, 292986)
+        self.assertEqual(rr.assess(self.adb).discard_wait_remaining, 900)
+        self.uptime += 899
+        self.assertEqual(rr.assess(self.adb).discard_wait_remaining, 1)
+        # A new boot: the reset uptime never shortens the window.
+        anchor = (self.run_dir / rr.DISCARD_WAIT_FILE).read_text().split()
+        (self.run_dir / rr.DISCARD_WAIT_FILE).write_text(f"other-boot {anchor[1]} {anchor[2]}\n")
+        self.uptime = 30
+        self.assertEqual(rr.assess(self.adb).discard_wait_remaining, 900)
+        # An anchor "from the future" (uptime reset) is never trusted.
+        (self.run_dir / rr.DISCARD_WAIT_FILE).write_text(f"{BOOT} 99999 {anchor[2]}\n")
+        self.assertEqual(rr.assess(self.adb).discard_wait_remaining, 900)
+
+    def test_window_uses_last_transfer_progress_in_the_runs_boot(self):
+        self.window_setup(boot_id=BOOT, last_transfer_uptime=4500)
+        self.assertEqual(rr.assess(self.adb).discard_wait_remaining, 400)
+        self.uptime = 5400
+        self.assertEqual(rr.assess(self.adb).discard_wait_remaining, 0)
+        # OTA_INFO shows unrecorded progress: last_transfer_uptime is no longer
+        # the last progress, so a conservative new window starts.
+        self.set_ota_counters(150000, 292986)
+        self.assertEqual(rr.assess(self.adb).discard_wait_remaining, 900)
+        # Unreadable OTA_INFO: conservative window as well, never a permanent block.
+        self.ota_info.unlink()
+        self.assertEqual(rr.assess(self.adb).discard_wait_remaining, 900)
+        self.uptime += 900
+        self.assertEqual(rr.assess(self.adb).discard_wait_remaining, 0)
+
+    def test_final_evidence_needs_no_window(self):
+        self.window_setup()
+        (self.run_dir / "hook-status.json.c36e").write_text(FIELD_C36E)
+        self.write_status(field_status())
+        item = rr.assess(self.adb)
+        self.assertEqual((item.evidence, item.discard_wait_remaining), ("c36e5", 0))
+
+    def test_ota_info_change_under_the_lock_is_refused(self):
+        self.window_setup()
+        rr.assess(self.adb)
+        self.uptime += 900
+        original_push = self.adb.push
+
+        def racing_push(local, remote):
+            original_push(local, remote)
+            if "/.resolve." in remote and remote.endswith(".sh"):
+                self.set_ota_counters(168, 292986)
+        self.adb.push = racing_push
+        with self.assertRaises(rr.RunResolutionError):
+            rr.discard_run(self.adb, diagnostics=self.diag)
+        self.assertTrue((self.base / "active.lock").exists())
+        self.assertFalse(self.status()["terminal"])
+
+    def start(self, *argv):
+        proc = subprocess.Popen(list(argv), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        return proc
+
+    def loop_script(self, rel):
+        path = Path(self.temp.name) / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("while :; do sleep 1; done\n")
+        return path
+
+    def test_process_scan_classifies_by_executed_file_only(self):
+        hook = self.loop_script("other/payload/runtime_hook")
+        sup = self.loop_script("other/payload/dtu_ota_supervisor.sh")
+        self.start("sh", "-c", "while :; do sleep 1; done; : phnix_ota_runtime_hook dtu_ota_supervisor.sh run X gdb")
+        self.start("tail", "-f", str(hook))
+        self.assertEqual(rr._scan_processes(self.adb, str(self.run_dir)), [])
+        real_hook = self.start("sh", str(hook), "monitor")
+        runner = self.start("sh", str(sup), "run", "other-run")
+        time_ok = False
+        for _ in range(20):
+            found = dict(rr._scan_processes(self.adb, str(self.run_dir)))
+            if len(found) == 2:
+                time_ok = True
+                break
+        self.assertTrue(time_ok, found)
+        self.assertEqual(found[str(real_hook.pid)], "hook")
+        self.assertEqual(found[str(runner.pid)], "runner:other-run")
+
+    def test_foreign_runner_blocks_both_actions(self):
+        sup = self.loop_script("other/payload/dtu_ota_supervisor.sh")
+        self.start("sh", str(sup), "run", "other-run")
+        item = rr.assess(self.adb)
+        self.assertTrue(item.foreign_processes)
+        self.assertFalse(item.can_complete or item.can_discard)
+        with self.assertRaises(rr.RunResolutionError):
+            rr.complete_run(self.adb, diagnostics=self.diag)
+        self.assertTrue((self.base / "active.lock").exists())
+
+    def test_process_guard_runs_again_under_the_lock(self):
+        # A hook that appears after the assessment still blocks the release.
+        hook = self.loop_script("late/payload/runtime_hook")
+        original_push = self.adb.push
+
+        def racing_push(local, remote):
+            original_push(local, remote)
+            if "/.resolve." in remote and remote.endswith(".sh"):
+                self.start("sh", str(hook), "resume")
+        self.adb.push = racing_push
+        with self.assertRaises(rr.RunResolutionError) as caught:
+            rr.complete_run(self.adb, diagnostics=self.diag)
+        self.assertIn("Debugger", str(caught.exception))
+        self.assertTrue((self.base / "active.lock").exists())
+        self.assertFalse(self.status()["terminal"])
+
+    def test_staging_files_are_unique_per_action(self):
+        # Files of a parallel action are neither used nor removed.
+        foreign = self.run_dir / ".resolve-status.0123456789ab.json"
+        foreign.write_text('{"foreign":true}\n')
+        rr.complete_run(self.adb, diagnostics=self.diag)
+        self.assertEqual(self.status()["result_type"], "mainboard-success")
+        self.assertTrue(foreign.exists())
+        self.assertFalse([p for p in self.run_dir.glob(".resolve*") if p != foreign])
+
+    def test_status_digest_is_bound_to_the_assessed_content(self):
+        item = rr.assess(self.adb)
+        self.assertEqual(item.status_sha,
+                         hashlib.sha256((self.run_dir / "status.json").read_bytes()).hexdigest().upper())
+        # A status written between the assessment and the release is refused:
+        # the digest checked under the lock is the one of the assessed bytes.
+        original_apply = rr._apply
+
+        def late_writer(adb, item, *args, **kwargs):
+            self.write_status(field_status(detail="written after the assessment"))
+            return original_apply(adb, item, *args, **kwargs)
+        with mock.patch.object(rr, "_apply", late_writer):
+            with self.assertRaises(rr.RunResolutionError):
+                rr.complete_run(self.adb, diagnostics=self.diag)
+        self.assertFalse(self.status()["terminal"])
+        self.assertTrue((self.base / "active.lock").exists())
+
+    def test_control_lock_reap_needs_the_reap_lock(self):
+        lock = self.run_dir / "control.lock"
+        lock.mkdir()
+        (lock / "owner").write_text("1:1 other-boot\n")
+        (self.run_dir / "control.lock.reap").mkdir()  # a supervisor is reaping right now
+        with self.assertRaises(rr.RunResolutionError):
+            rr.complete_run(self.adb, diagnostics=self.diag)
+        self.assertTrue((lock / "owner").exists())
+        (self.run_dir / "control.lock.reap").rmdir()
+        rr.complete_run(self.adb, diagnostics=self.diag)
+        self.assertFalse(lock.exists())
+
     def test_terminal_or_tampered_package_blocks(self):
         (self.run_dir / "package.sha256").write_text("0" * 64 + "\n")
         with self.assertRaises(rr.RunResolutionError):
@@ -324,6 +529,45 @@ class RunResolutionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DtuOperationDisplayTests(unittest.TestCase):
+    """dtu_operation_restored: display only, needs watchdog and MQTT."""
+
+    def run_with(self, *, watchdogs="", mqtt="MQTT_OK", lab=""):
+        answers = []
+
+        class Adb:
+            def shell(self, command, check=True):
+                answers.append(command)
+                if "TracerPid" in command:
+                    return "S 0"
+                if "iptables" in command:
+                    return ""
+                if "tls-lab" in command:
+                    return lab
+                if "helloworld" in command:
+                    return watchdogs
+                if "/status" in command and "State" in command:
+                    return "S"
+                if "netstat" in command:
+                    return mqtt
+                return ""
+        with mock.patch.object(rr, "_service_pid", lambda adb: 4242), \
+                mock.patch.object(rr, "_debugger_processes", lambda adb: []):
+            return rr.dtu_operation_restored(Adb())
+
+    def test_watchdog_and_mqtt_are_required(self):
+        self.assertFalse(self.run_with(watchdogs=""))
+        self.assertFalse(self.run_with(watchdogs="812", mqtt="MQTT_NO"))
+        self.assertTrue(self.run_with(watchdogs="812 813", mqtt="MQTT_OK"))
+        # QEMU lab marker: no watchdogs and no cloud there, as in the supervisor.
+        self.assertTrue(self.run_with(watchdogs="", mqtt="MQTT_NO", lab="1"))
+
+    def test_display_never_decides_mainboard_success(self):
+        source = Path("updater/dtu_ota/run_resolution.py").read_text(encoding="utf-8")
+        grade = source.split("def _grade_evidence(", 1)[1].split("\ndef ", 1)[0]
+        self.assertNotIn("dtu_operation_restored", grade)
 
 
 class ClientCleanupRoutingTests(unittest.TestCase):
