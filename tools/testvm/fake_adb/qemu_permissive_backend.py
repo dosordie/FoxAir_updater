@@ -608,7 +608,16 @@ def _seed_paused_qemu_service_readiness(command: str) -> None:
     them.  Seed only that already validated idle tuple in the VM process; the
     runtime hook subsequently starts QEMU and observes the real guest state.
     """
-    if "dtu_ota_supervisor.sh" not in command or " run " not in command:
+    if "dtu_ota_supervisor.sh" not in command:
+        return
+    if " preflight " in command:
+        # LAB ONLY: the v0.5.5 preflight reads the same readiness fields.
+        # Seed only a service that never ran (still at its GDB stub).
+        pids = service_pids()
+        if len(pids) == 1:
+            work.seed_uninitialized_readiness(pids[0])
+        return
+    if " run " not in command:
         return
     pids = service_pids()
     if len(pids) != 1:

@@ -818,6 +818,11 @@ def _schedule_idle_service_restart(
                         "QEMU service restart did not produce exactly one stable "
                         "new phnixIot4G PID"
                     )
+                else:
+                    try:
+                        seed_uninitialized_readiness(new_pids[0])
+                    except (OSError, RuntimeError) as exc:
+                        message += f"; readiness seed failed: {exc!r}"
             status = {
                 "ok": ok,
                 "message": message,
@@ -839,6 +844,43 @@ def _schedule_idle_service_restart(
         daemon=True,
     ).start()
     return True
+
+
+_LAB_READINESS_TUPLES = {
+    # V1.2: run step 11, DTU state 4, board OTA step 12, UART send flag 0
+    "7c573431f0a67620d473419644a83a4f4dc04b8a91bde5923c74a63ba1eaedb7":
+        ((624899, b"\x0b"), (624900, b"\x04"), (625300, b"\x0c"), (602332, b"\0\0\0\0")),
+    # V1.0: same fields (ELF symbols app/ota_info/isSendFlag)
+    "57b415b0143f598e81bccb9d5d5c4ee848df817b79dc1493c3cfdb6d8c96409c":
+        ((0x129189, b"\x0b"), (0x12918a, b"\x04"), (0x1292fc, b"\x0c"), (0xa0728, b"\0")),
+}
+
+
+def seed_uninitialized_readiness(pid: int) -> bool:
+    """LAB ONLY: give a QEMU service that still waits at its GDB stub the idle tuple.
+
+    On a real DTU a restarted phnixIot4G initialises itself.  qemu-user stops
+    at the remote-GDB entry point until the runtime hook attaches, so these
+    globals stay zero and the production readiness checks (v0.5.5 preflight
+    code 144, service-ready-wait after a controlled restart) could never pass.
+    Only a process whose four readiness fields are all still zero (never
+    initialised) is touched; a running service is left alone.  OTA_INFO is
+    never written.
+    """
+    digest = hashlib.sha256(root_path("/data/phnixIot4G").read_bytes()).hexdigest()
+    fields = _LAB_READINESS_TUPLES.get(digest)
+    if fields is None:
+        return False
+    fd = os.open(f"/proc/{pid}/mem", os.O_RDWR)
+    try:
+        if any(os.pread(fd, len(value), address) != bytes(len(value)) for address, value in fields):
+            return False
+        for address, value in fields:
+            if os.pwrite(fd, value, address) != len(value):
+                raise RuntimeError(f"short VM readiness write at {address}")
+        return all(os.pread(fd, len(value), address) == value for address, value in fields)
+    finally:
+        os.close(fd)
 
 
 def _service_watchdog_loop() -> None:
