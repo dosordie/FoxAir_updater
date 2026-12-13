@@ -323,4 +323,15 @@ class DtuOtaClient:
         return value
 
     def cleanup(self, run_id: str | None = None) -> None:
+        run_id = _run_id(run_id or self.current_run_id())
+        status = self.status(run_id, reconcile=False)
+        if status.get("result_type") == "discarded" and status.get("resolved_by") == "host-discard":
+            # The run's pinned supervisor may predate 'discarded'; the host
+            # resolved it, so the host cleans it up (run_resolution).
+            from updater.dtu_ota.run_resolution import RunResolutionError, cleanup_discarded
+            try:
+                cleanup_discarded(self.adb, run_id)
+            except RunResolutionError as error:
+                raise RunnerClientError(str(error)) from error
+            return
         self._lifecycle("cleanup", run_id)

@@ -25,7 +25,7 @@ UART_SEND_FLAG_ADDR=602332
 # and OTA idle flags ota_info[0]/[0x0A]/[0x16], app[1] (V1.2 ELF symbols).
 BOARD_SW_CODE_ADDR=603617
 BOARD_SW_VERSION_ADDR=603626
-OTA_IDLE_FLAG_ADDRS="625276 625286 625298 624893"
+OTA_IDLE_FLAG_ADDRS="625276 625286 625298 624892 624893"
 REQUIRE_MQTT_READY=false
 SHELL_BIN=/system/bin/sh
 test -x "$SHELL_BIN" || SHELL_BIN=/bin/sh
@@ -453,7 +453,11 @@ load_package() {
     busybox --list 2>/dev/null | grep -qx httpd || return 69
     test -r /data/phnixIot_device_OTA_INFO && test -w /data/phnixIot_device_OTA_INFO || return 70
     test -r /data/phnixIot_device_statisic && test -w /data/phnixIot_device_statisic || return 71
-    for marker in run.active transfer-started original-service-owns; do test ! -e "$HOOK_RUNTIME/$marker" || return 72; done
+    # Markers left by an aborted hook are archived only when provably stale
+    # (no debugger, no hook script, service untraced); otherwise code 72.
+    if hook_runtime_markers_present; then
+        hook_runtime_stale "$SERVICE_PID" && archive_stale_hook_runtime || return 72
+    fi
     readiness_preflight || return $?
     free_k=$(df -k "$RUN_DIR" 2>/dev/null | awk 'NR==2 {print $4}')
     case "$free_k" in ''|*[!0-9]*) return 73 ;; esac
@@ -1700,7 +1704,7 @@ cleanup_action() {
     test "$(status_bool terminal)" = true || { echo "ERROR: run is not terminal" >&2; exit 100; }
     test -f "$RUN_DIR/acknowledged" || { echo "ERROR: run is not acknowledged" >&2; exit 101; }
     type=$(status_string result_type)
-    case "$type" in success|mainboard-success|same-version|recovery-completed|aborted-before-transfer) ;; *) echo "ERROR: diagnostics retained for result $type" >&2; exit 102 ;; esac
+    case "$type" in success|mainboard-success|same-version|recovery-completed|aborted-before-transfer|discarded) ;; *) echo "ERROR: diagnostics retained for result $type" >&2; exit 102 ;; esac
     pid=$(cat "$PID_FILE" 2>/dev/null || true)
     runner_identity "$pid" "$RUN_ID" && { echo "ERROR: runner still active" >&2; exit 103; }
     if test -d "$LOCK" && test "$(cat "$LOCK/run_id" 2>/dev/null)" = "$RUN_ID"; then
@@ -1929,6 +1933,33 @@ debugger_processes_running() {
         case "$dp_cmd" in *gdbserver*|gdb\ *|*/gdb\ *|*' gdb '*|gdb-multiarch*) return 0 ;; esac
     done
     return 1
+}
+
+hook_runtime_markers_present() {
+    for hm in run.active transfer-started original-service-owns; do
+        test -e "$HOOK_RUNTIME/$hm" && return 0
+    done
+    return 1
+}
+
+hook_runtime_stale() {
+    # A marker is stale only if nothing could still own it.
+    debugger_processes_running && return 1
+    for hp in /proc/[0-9]*; do
+        test "${hp##*/}" = "$$" && continue
+        case "$(tr '\000' ' ' < "$hp/cmdline" 2>/dev/null || true)" in *phnix_ota_runtime_hook*) return 1 ;; esac
+    done
+    case "$1" in ''|*[!0-9]*) return 1 ;; esac
+    test "$(awk '/^TracerPid:/ {print $2}' "/proc/$1/status" 2>/dev/null)" = 0 || return 1
+    return 0
+}
+
+archive_stale_hook_runtime() {
+    # Rename within /tmp (same filesystem, atomic); kept for diagnostics.
+    ah_dst="$HOOK_RUNTIME.stale-$(date +%s 2>/dev/null || echo 0)-$$"
+    mv "$HOOK_RUNTIME" "$ah_dst" || return 1
+    printf '%s\n' "$ah_dst" > "$RUN_DIR/stale-hook-runtime-archived" 2>/dev/null || true
+    return 0
 }
 
 watchdogs_stopped() {

@@ -700,3 +700,11 @@ Freigegeben von Dominik am 12.12.2026, Grundlage RE FoxAir_private `d30daa3` (§
 - **GUI:** drei Anzeigen (Mainboard, DTU-Betrieb, Bereitschaft), Knöpfe in den Experteneinstellungen, Klartext für die Preflight-Codes. Ein verwaister Lauf aus einem früheren Boot gilt nicht mehr als laufendes Update und blockiert „Originalzustand wiederherstellen“ nicht mehr. Über das Mainboard sagt er nichts aus.
 
 Nur auf echter Hardware prüfbar: gdbserver-7.8-Step-over nach `clear` auf ARM, Watchdog-Zustände (`{helloworld}`, im Lab übersprungen), V1.0-MQTT-Bedingung (im Lab übersprungen), C544-Zeitpunkt nach reinem DTU-Neustart (Register-`0x0004`-Abfrage, etwa 50 s).
+
+### v0.5.5 Nachbesserungen nach dem Labtest (2026-12-13)
+
+- `run_resolution`: Ein fehlgeschlagener RAM-Lesezugriff (`ModemInfoReadError`) gilt als „kein RAM-Nachweis“ und blockiert weder „Lauf abschließen“ (Display-Rückfall bleibt möglich) noch „Lauf verwerfen“.
+- Veraltete Hook-Marker unter `/tmp/phnix_ota_hook` werden nur dann als veraltet gewertet, wenn kein gdb/gdbserver und kein `phnix_ota_runtime_hook` läuft und der Dienst nicht getraced ist. Dann benennt „Lauf verwerfen“ bzw. der Paket-Preflight das Verzeichnis atomar in `/tmp/phnix_ota_hook.stale-<zeit>-<pid>` um (bleibt für die Diagnose erhalten). Sonst weiterhin Code 72.
+- Code 72 hat einen Klartext in der GUI.
+- `cleanup` akzeptiert `discarded`. Host-seitig verworfene Läufe (auch v0.5.4) räumt `run_resolution.cleanup_discarded` auf, weil der im Lauf gepinnte Supervisor `discarded` nicht kennt.
+- Idle-Flags um den Board-Transfer-Substatus ergänzt (V1.2 app+0 = 624892, V1.0 app+2 = 1216898).

@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from updater.common.adb_transport import TransportError
-from updater.common.phnix_modem_info import read_process_memory
+from updater.common.phnix_modem_info import ModemInfoReadError, read_process_memory
 from updater.dtu_ota.build_profiles import DtuBuildIdentificationError, DtuBuildProfile, identify_adb
 
 REMOTE_BASE = "/data/foxair_ota_runner"
@@ -67,12 +67,18 @@ class Assessment:
     dtu_restart_allowed: bool = False
     dtu_operation_restored: bool = False
     board_identity: str | None = None
+    stale_hook_markers: bool = False
     blockers: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
     @property
     def mainboard_confirmed(self) -> bool:
         return self.evidence in CONFIRMED
+
+    @property
+    def can_discard(self) -> bool:
+        return (not self.blockers and not self.debugger_processes
+                and (not self.hook_markers or self.stale_hook_markers))
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -88,10 +94,11 @@ class Assessment:
             "lock_owner": self.lock_owner,
             "debugger_processes": list(self.debugger_processes),
             "hook_markers": list(self.hook_markers),
+            "stale_hook_markers": self.stale_hook_markers,
             "blockers": list(self.blockers),
             "notes": list(self.notes),
             "can_complete": self.mainboard_confirmed and not self.blockers,
-            "can_discard": not self.blockers and not self.debugger_processes and not self.hook_markers,
+            "can_discard": self.can_discard,
         }
 
 
@@ -142,6 +149,23 @@ def _hook_markers(adb) -> list[str]:
         if adb.shell(f"test -e '{LEGACY_HOOK_STATE}/{marker}' && echo 1 || true").strip() == "1":
             present.append(marker)
     return present
+
+
+def _hook_processes(adb) -> list[str]:
+    raw = adb.shell("ps 2>/dev/null || true")
+    return [line.strip() for line in raw.splitlines() if "phnix_ota_runtime_hook" in line]
+
+
+def _service_traced(adb) -> bool:
+    """True unless every original service process is untraced (fail-closed)."""
+    pids = [p for p in adb.shell("pidof phnixIot4G 2>/dev/null || true").split() if p.isdigit()]
+    if not pids:
+        return True
+    for pid in pids:
+        tracer = adb.shell(f"awk '/^TracerPid:/ {{print $2}}' /proc/{pid}/status 2>/dev/null || true").strip()
+        if tracer != "0":
+            return True
+    return False
 
 
 def _service_pid(adb) -> int | None:
@@ -244,6 +268,12 @@ def assess(adb, run_id: str | None = None, *, display_wire: str | None = None) -
         result.blockers.append("Das Paket des Laufs ist nicht mehr unverändert.")
     if package.get("run_id") != run_id:
         result.blockers.append("Paket und Lauf passen nicht zusammen.")
+    if result.hook_markers and not result.debugger_processes:
+        result.stale_hook_markers = not _hook_processes(adb) and not _service_traced(adb)
+        if result.stale_hook_markers:
+            result.notes.append(
+                "Veraltete Marker eines abgebrochenen Hook-Laufs gefunden; kein Debugger aktiv. "
+                "Sie werden beim Verwerfen archiviert.")
     if not same_boot:
         result.notes.append("Die Sperre stammt aus einem früheren DTU-Start. Das allein beweist nichts über das Mainboard.")
 
@@ -275,6 +305,9 @@ def assess(adb, run_id: str | None = None, *, display_wire: str | None = None) -
     return result
 
 
+_NO_RAM_NOTE = "Die Boardversion konnte nicht aus dem RAM gelesen werden: kein RAM-Nachweis."
+
+
 def _ram_source(adb, result: Assessment, run_dir: str) -> str:
     """Freshness of the target identity held by the CURRENT original process."""
     code, wire = result.package.get("software_code"), result.package.get("wire_version")
@@ -286,6 +319,9 @@ def _ram_source(adb, result: Assessment, run_dir: str) -> str:
     except DtuBuildIdentificationError:
         result.notes.append("Unbekannter DTU-Dienst: keine Versionsabfrage aus dem RAM.")
         return ""
+    except (ModemInfoReadError, TransportError, OSError, ValueError):
+        result.notes.append(_NO_RAM_NOTE)
+        return ""
     if profile.service_sha256.upper() != str(result.package.get("expected_service_sha256", "")).upper():
         return ""
     pid = _service_pid(adb)
@@ -293,7 +329,9 @@ def _ram_source(adb, result: Assessment, run_dir: str) -> str:
         return ""
     try:
         identity = read_board_identity(adb, pid, profile)
-    except (TransportError, OSError, ValueError):
+    except (ModemInfoReadError, TransportError, OSError, ValueError):
+        # A failed RAM read is simply "no RAM evidence", never a blocker.
+        result.notes.append(_NO_RAM_NOTE)
         return ""
     if identity is None:
         result.notes.append("Der DTU-Dienst hat die Boardversion noch nicht gemeldet (C544 kann etwa eine Minute dauern).")
@@ -378,10 +416,19 @@ def _no_debugger_script() -> str:
     # (it runs a pushed file), but skip $$ regardless.
     return r"""for p in /proc/[0-9]*; do
     test "${p##*/}" = "$$" && continue
-    case "$(tr '\000' ' ' < $p/cmdline 2>/dev/null)" in *gdbserver*|gdb\ *|*/gdb\ *|*' gdb '*) echo FOXAIR_RESOLVE_DEBUGGER; exit 7;; esac
+    case "$(tr '\000' ' ' < $p/cmdline 2>/dev/null)" in *gdbserver*|gdb\ *|*/gdb\ *|*' gdb '*|*phnix_ota_runtime_hook*) echo FOXAIR_RESOLVE_DEBUGGER; exit 7;; esac
 done
+for s in $(pidof phnixIot4G 2>/dev/null); do
+    test "$(awk '/^TracerPid:/ {print $2}' /proc/$s/status 2>/dev/null)" = 0 || { echo FOXAIR_RESOLVE_DEBUGGER; exit 7; }
+done
+# No debugger, no hook script, service untraced: remaining markers are stale.
+# Archive them by an atomic rename inside /tmp (kept for diagnostics).
+HS='""" + LEGACY_HOOK_STATE + r"""'
 for m in run.active transfer-started original-service-owns injection-started; do
-    test ! -e '""" + LEGACY_HOOK_STATE + r"""'/$m || { echo FOXAIR_RESOLVE_DEBUGGER; exit 7; }
+    if test -e "$HS/$m"; then
+        mv "$HS" "$HS.stale-$(date +%s 2>/dev/null || echo 0)-$$" || { echo FOXAIR_RESOLVE_DEBUGGER; exit 7; }
+        break
+    fi
 done"""
 
 _FAILURES = {
@@ -481,7 +528,7 @@ def discard_run(adb, run_id: str | None = None, *, diagnostics: str | os.PathLik
     item = assess(adb, run_id)
     if item.blockers:
         raise RunResolutionError(" ".join(item.blockers))
-    if item.debugger_processes or item.hook_markers:
+    if not item.can_discard:
         raise RunResolutionError(
             "Der Debugger hängt noch am Dienst. Bitte zuerst die DTU neu starten, dann den Lauf verwerfen.")
     now = _device_time(adb)
@@ -498,3 +545,33 @@ def discard_run(adb, run_id: str | None = None, *, diagnostics: str | os.PathLik
               "diagnostics": Path(diagnostics_path).name, "updater": "v0.5.5"}
     _apply(adb, item, status, record, no_debugger=True)
     return {"ok": True, "result_type": "discarded", **item.as_dict()}
+
+
+def cleanup_discarded(adb, run_id: str) -> dict[str, Any]:
+    """Remove a run that was discarded on the host (diagnostics already saved).
+
+    v0.5.4 and early v0.5.5 supervisors pinned in a run refuse to clean up
+    ``discarded``, so this host-side path handles exactly the runs that
+    ``discard_run`` resolved, and nothing else.
+    """
+    run_id = _run_id(run_id)
+    run_dir = f"{REMOTE_BASE}/runs/{run_id}"
+    status = _json(adb, f"{run_dir}/status.json")
+    record = _json(adb, f"{run_dir}/resolution.json")
+    if (status.get("run_id") != run_id or status.get("terminal") is not True
+            or status.get("result_type") != "discarded" or status.get("resolved_by") != "host-discard"
+            or record.get("action") != "discard" or record.get("run_id") != run_id):
+        raise RunResolutionError("Nur bewusst verworfene Läufe können hier aufgeräumt werden.")
+    if _runner_alive(adb, status.get("runner_pid"), run_id):
+        raise RunResolutionError("Der Updater-Prozess dieses Laufs läuft noch.")
+    if _cat(adb, f"{REMOTE_BASE}/active.lock/run_id").strip() == run_id:
+        raise RunResolutionError("Der Lauf hält noch die Update-Sperre.")
+    output = adb.shell(
+        f"if test -d '{REMOTE_BASE}/active.lock' && test \"$(cat '{REMOTE_BASE}/active.lock/run_id' 2>/dev/null)\" = '{run_id}'; "
+        f"then echo FOXAIR_CLEANUP_LOCKED; else rm -rf '{run_dir}'; "
+        f"if test \"$(cat '{REMOTE_BASE}/last_run_id' 2>/dev/null)\" = '{run_id}'; then rm -f '{REMOTE_BASE}/last_run_id'; fi; "
+        f"test -e '{run_dir}' && echo FOXAIR_CLEANUP_LEFT || echo FOXAIR_CLEANUP_OK; fi",
+        check=False)
+    if "FOXAIR_CLEANUP_OK" not in output:
+        raise RunResolutionError("Das Laufverzeichnis konnte nicht entfernt werden.")
+    return {"ok": True, "run_id": run_id, "cleaned": True}

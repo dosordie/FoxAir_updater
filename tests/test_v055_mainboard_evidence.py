@@ -214,5 +214,50 @@ printf x > "$RUN_DIR/ota_info"; expect 145
         self.run_both(setup, body, {"ota_info": ota_info(292986, 292986)})
 
 
+@unittest.skipUnless(shutil.which("sh") and os.name != "nt", "POSIX shell required")
+class StaleHookMarkerTests(unittest.TestCase):
+    """Markers of an aborted hook are archived only when provably stale (code 72 otherwise)."""
+
+    def run_both(self, body):
+        for path in SUPERVISORS:
+            with self.subTest(version=path.name), tempfile.TemporaryDirectory() as temp:
+                source = path.read_text()
+                script = ("set -eu\nRUN_DIR=" + shlex.quote(temp) + "\nHOOK_RUNTIME=$RUN_DIR/hook\n"
+                          + "debugger_processes_running() { test \"$DBG\" = yes; }\n"
+                          + "awk() { case \"$*\" in *TracerPid*) echo \"$TRACER\";; *) command awk \"$@\";; esac; }\n"
+                          + "DBG=no TRACER=0\n"
+                          + "".join(function(source, n) for n in
+                                    ("hook_runtime_markers_present", "hook_runtime_stale", "archive_stale_hook_runtime"))
+                          + "check() { if hook_runtime_markers_present; then hook_runtime_stale 4242 && archive_stale_hook_runtime || return 72; fi; return 0; }\n"
+                          + "expect() { set +e; check; rc=$?; set -e; test \"$rc\" = \"$1\" || { echo \"rc=$rc want $1\"; exit 1; }; }\n"
+                          + body)
+                # Run from a file like on the DTU: an "sh -c" command line would
+                # contain the hook name and match the process scan itself.
+                script_file = Path(temp) / "check.sh"
+                script_file.write_text(script)
+                result = subprocess.run(["sh", str(script_file)], capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+                self.assertIn("return 72", source.split("hook_runtime_markers_present; then", 1)[1][:200])
+
+    def test_stale_markers(self):
+        self.run_both("""
+expect 0
+mkdir -p "$HOOK_RUNTIME"; : > "$HOOK_RUNTIME/run.active"
+DBG=yes; expect 72; DBG=no
+TRACER=812; expect 72; TRACER=0
+test -e "$HOOK_RUNTIME/run.active"
+expect 0
+test ! -e "$HOOK_RUNTIME"
+archived=$(cat "$RUN_DIR/stale-hook-runtime-archived")
+test -e "$archived/run.active"
+expect 0
+""")
+
+    def test_cleanup_accepts_discarded(self):
+        for path in SUPERVISORS:
+            line = [l for l in path.read_text().splitlines() if "mainboard-success|same-version" in l][0]
+            self.assertIn("|discarded)", line)
+
+
 if __name__ == "__main__":
     unittest.main()

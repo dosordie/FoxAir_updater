@@ -26,7 +26,7 @@ class IdleFlagProfileTests(unittest.TestCase):
     def test_v12_constants(self):
         c = _constants("dtu_ota_supervisor.sh")
         self.assertEqual(c["OTA_IDLE_FLAG_ADDRS"].split(),
-                         [str(0x98A7C), str(0x98A7C + 0x0A), str(0x98A7C + 0x16), str(0x988FC + 1)])
+                         [str(0x98A7C), str(0x98A7C + 0x0A), str(0x98A7C + 0x16), str(0x988FC), str(0x988FC + 1)])
         self.assertEqual(c["BOARD_OTA_STEP_ADDR"], str(0x98A7C + 0x18))
         self.assertEqual(c["DTU_RUN_STEP_ADDR"], str(0x988FC + 7))
         self.assertEqual(c["REQUIRE_MQTT_READY"], "false")
@@ -35,7 +35,7 @@ class IdleFlagProfileTests(unittest.TestCase):
         c = _constants("dtu_ota_supervisor_v10.sh")
         ota_info, app = 0x1292E4, 0x129180
         self.assertEqual(c["OTA_IDLE_FLAG_ADDRS"].split(),
-                         [str(ota_info), str(ota_info + 0x0A), str(ota_info + 0x16), str(app + 3)])
+                         [str(ota_info), str(ota_info + 0x0A), str(ota_info + 0x16), str(app + 2), str(app + 3)])
         self.assertEqual(c["BOARD_OTA_STEP_ADDR"], str(ota_info + 0x18))
         self.assertEqual(c["DTU_RUN_STEP_ADDR"], str(app + 9))
         self.assertEqual(c["DTU_STA_ADDR"], str(app + 10))

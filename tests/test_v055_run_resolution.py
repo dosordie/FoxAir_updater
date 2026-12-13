@@ -179,6 +179,56 @@ class RunResolutionTests(unittest.TestCase):
             rr.discard_run(self.adb, diagnostics=self.diag)
         self.assertTrue((self.base / "active.lock").exists())
 
+    def test_ram_read_error_is_no_ram_evidence_not_a_blocker(self):
+        from updater.common.phnix_modem_info import ModemInfoReadError
+
+        def broken(adb, pid, profile):
+            raise ModemInfoReadError("short read")
+        with mock.patch.object(rr, "read_board_identity", broken):
+            item = rr.assess(self.adb)
+            self.assertEqual(item.evidence, "c36e5")
+            self.assertTrue(any("kein RAM-Nachweis" in note for note in item.notes))
+            self.assertTrue(item.can_discard)
+            self.assertEqual(rr.assess(self.adb, display_wire="0035").evidence, "c36e5-version")
+        with mock.patch.object(rr, "identify_adb", lambda adb: (_ for _ in ()).throw(ModemInfoReadError("x"))):
+            self.assertEqual(rr.assess(self.adb).evidence, "c36e5")
+
+    def test_stale_markers_without_debugger_are_archived_on_discard(self):
+        self.ram = None
+        self.write_status(field_status(boot_id=BOOT))
+        (self.hook_state / "run.active").write_text("")
+        marker_only = rr._no_debugger_script().split("done\n", 1)[1]
+        self.enterContext(mock.patch.object(rr, "_no_debugger_script", lambda: marker_only))
+        with mock.patch.object(rr, "_hook_processes", lambda adb: ["77 sh phnix_ota_runtime_hook"]), \
+                mock.patch.object(rr, "_service_traced", lambda adb: False):
+            self.assertFalse(rr.assess(self.adb).can_discard)
+        with mock.patch.object(rr, "_hook_processes", lambda adb: []), \
+                mock.patch.object(rr, "_service_traced", lambda adb: True):
+            with self.assertRaises(rr.RunResolutionError):
+                rr.discard_run(self.adb, diagnostics=self.diag)
+        with mock.patch.object(rr, "_hook_processes", lambda adb: []), \
+                mock.patch.object(rr, "_service_traced", lambda adb: False):
+            item = rr.assess(self.adb)
+            self.assertTrue(item.stale_hook_markers and item.can_discard)
+            rr.discard_run(self.adb, diagnostics=self.diag)
+        self.assertFalse(self.hook_state.exists())
+        archived = list(self.hook_state.parent.glob("hook.stale-*"))
+        self.assertEqual(len(archived), 1)
+        self.assertTrue((archived[0] / "run.active").exists())
+        self.assertEqual(self.status()["result_type"], "discarded")
+
+    def test_cleanup_only_for_host_discarded_runs(self):
+        with self.assertRaises(rr.RunResolutionError):
+            rr.cleanup_discarded(self.adb, RUN)
+        self.ram = None
+        marker_only = rr._no_debugger_script().split("done\n", 1)[1]
+        self.enterContext(mock.patch.object(rr, "_no_debugger_script", lambda: marker_only))
+        rr.discard_run(self.adb, diagnostics=self.diag)
+        (self.base / "last_run_id").write_text(RUN + "\n")
+        self.assertTrue(rr.cleanup_discarded(self.adb, RUN)["cleaned"])
+        self.assertFalse(self.run_dir.exists())
+        self.assertFalse((self.base / "last_run_id").exists())
+
     def test_live_runner_or_foreign_lock_blocks(self):
         runner = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)",
                                    "dtu_ota_supervisor.sh", "run", RUN])
@@ -238,7 +288,31 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class ClientCleanupRoutingTests(unittest.TestCase):
+    def test_host_discarded_runs_use_host_cleanup(self):
+        from updater.dtu_ota import client as client_mod
+        client = client_mod.DtuOtaClient.__new__(client_mod.DtuOtaClient)
+        client.adb = object()
+        calls = []
+        with mock.patch.object(client_mod.DtuOtaClient, "status",
+                               lambda self, run_id, reconcile=True: {"result_type": "discarded", "resolved_by": "host-discard"}), \
+                mock.patch.object(rr, "cleanup_discarded", lambda adb, run_id: calls.append(run_id)), \
+                mock.patch.object(client_mod.DtuOtaClient, "_lifecycle", lambda *a: calls.append("supervisor")):
+            client.cleanup(RUN)
+        self.assertEqual(calls, [RUN])
+        with mock.patch.object(client_mod.DtuOtaClient, "status",
+                               lambda self, run_id, reconcile=True: {"result_type": "success"}), \
+                mock.patch.object(client_mod.DtuOtaClient, "_lifecycle", lambda *a: calls.append("supervisor")):
+            client.cleanup(RUN)
+        self.assertEqual(calls, [RUN, "supervisor"])
+
+
 class CompletionDisplayV055Tests(unittest.TestCase):
+    def test_code_72_has_plain_text(self):
+        from updater.common.ota_completion_display import readiness_failure_text
+        self.assertIn("neu starten", readiness_failure_text("DTU package validation failed with code 72 before any service"))
+        self.assertEqual(readiness_failure_text("failed with code 73 before"), "")
+
     def test_three_states_and_restart_gate(self):
         from updater.common.ota_completion_display import (
             active_reboot_allowed, completion_display, display_confirmation_allowed, readiness_failure_text)

@@ -203,6 +203,8 @@ def display_confirmation_allowed(status):
 
 # v0.5.5 DTU readiness preflight (supervisor load_package codes 140-147).
 READINESS_FAILURES = {
+    72: "Auf dem LTE-Modem läuft noch ein früheres Update (Debugger oder Hook aktiv). "
+        "Bitte das LTE-Modem neu starten und das Update danach erneut starten.",
     140: "Auf dem LTE-Modem läuft noch ein Debugger eines früheren Updates. Bitte das LTE-Modem neu starten.",
     141: "Die Watchdogs des LTE-Modems sind noch angehalten. Bitte das LTE-Modem neu starten.",
     142: "Die Cloud-Verbindung des LTE-Modems ist noch gesperrt. Bitte das LTE-Modem neu starten.",
@@ -220,5 +222,5 @@ READINESS_FAILURES = {
 def readiness_failure_text(detail):
     """Map 'validation failed with code N' to a user text, or ''."""
     import re
-    match = re.search(r"\bcode (\d{3})\b", detail or "")
+    match = re.search(r"\bcode (\d{2,3})\b", detail or "")
     return READINESS_FAILURES.get(int(match.group(1)), "") if match else ""
