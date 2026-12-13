@@ -254,6 +254,7 @@ test -e "$archived/run.active"
 expect 0
 """)
 
+    @unittest.skipUnless(Path("/proc/self/cmdline").is_file(), "Linux procfs required for live process scan")
     def test_only_real_hook_processes_block(self):
         # A command line that merely mentions the hook name (a shell -c
         # string, a viewer) must not block; a process running the hook does.
