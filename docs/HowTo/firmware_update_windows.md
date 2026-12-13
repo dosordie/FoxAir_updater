@@ -19,6 +19,15 @@ Die Einrichtung der USB-/ADB-Verbindung zum LTE-Modem ist identisch mit dem Verb
 >
 > Diese realen Tests sind keine Garantie für beliebige andere Firmwarestände oder Hardwarevarianten.
 
+## Kurzfassung
+
+1. Update-ZIP entpacken. Firmwaredatei und JSON-Datei im selben Ordner lassen.
+2. LTE-Modem verbinden. Im FoxAir Updater unter **Verbindung** prüfen, ob das Modem erkannt wird.
+3. **Firmwareupdate** öffnen, über **Update-Datei…** die JSON-Datei wählen und **Vorprüfung** starten.
+4. Nur bei erfolgreicher Vorprüfung den Risikohinweis abhaken, auf **Firmwareupdate starten** klicken und die Abfrage bestätigen.
+5. Auf die ausdrückliche Erfolgsmeldung warten. **100 % bedeuten nur, dass die Übertragung fertig ist. Wärmepumpe und LTE-Modem nicht ausschalten.**
+6. Wenn die Verbindung abbricht: wieder verbinden und **Status prüfen** wählen. Kein zweites Update starten.
+
 ## 1. Updatepaket vorbereiten
 
 Die für ein Update verteilte ZIP-Datei enthält normalerweise:
@@ -48,8 +57,6 @@ Falls die Verbindung noch nicht eingerichtet ist, zuerst die separate Anleitung 
 
 Dort sind sowohl der direkte Anschluss an einen Windows-PC als auch der neue Raspberry-Pi-Serverweg beschrieben.
 
-Beim Remoteweg stellt der Raspberry Pi der Windows-GUI standardmäßig **ADB auf TCP 5038** und zusätzlich den ausschließlich lesenden **PHNIX-Debugstream auf TCP 5039** bereit. In der Windows-GUI wird nur die Raspberry-Pi-IP mit ADB-Port `5038` eingetragen; der Debugkanal verwendet automatisch denselben Host auf **ADB-Port + 1**.
-
 ## 3. Update-Datei laden
 
 1. Im FoxAir Updater die Registerkarte **Firmwareupdate** öffnen.
@@ -77,40 +84,27 @@ Nach erfolgreicher Vorprüfung:
 3. Die zusätzliche Sicherheitsabfrage bestätigen.
 4. Den Updatevorgang vollständig abwarten.
 
-Der eigentliche Updatevorgang wird nach dem Start **autonom auf dem LTE-Modem weitergeführt**. Windows liest den dort persistent gespeicherten Zustand und zeigt Ablauf und Fortschritt an.
+Nach dem Start läuft das Update auf dem LTE-Modem weiter. Der Updater zeigt dir den Fortschritt an.
 
 ![Laufendes Firmwareupdate im FoxAir Updater](LTE_update_aktiv.png)
 
-Eine unterbrochene Windows- oder ADB-Verbindung beendet einen bereits gestarteten Updatevorgang daher nicht. Nach Wiederherstellung der Verbindung kann über **Status prüfen** der gespeicherte Stand erneut gelesen werden. Trotzdem sollten Verbindung, Wärmepumpe und LTE-Modem während eines Updates möglichst ungestört bleiben.
-
 > [!IMPORTANT]
-> **100 % Firmwareübertragung bedeutet noch nicht automatisch, dass das Update vollständig abgeschlossen ist.**
->
-> Nach der Übertragung verarbeitet, prüft und übernimmt das Mainboard die neue Firmware weiter. Erst wenn der FoxAir Updater ausdrücklich **„Das Mainboard-Firmwareupdate wurde erfolgreich abgeschlossen.“** meldet, ist der Mainboard-Updatepfad erfolgreich bestätigt.
-
-Nach Abschluss der eigentlichen Datenübertragung kann die Anzeige bereits 100 % zeigen, während das Mainboard die Firmware intern noch verarbeitet:
+> **100 % Übertragung, aber noch keine Erfolgsmeldung?** Warte weiter. Das Mainboard verarbeitet die Firmware noch oder der Updater kann den Abschluss noch nicht bestätigen. Wärmepumpe und LTE-Modem nicht ausschalten und kein zweites Update starten.
 
 ![Firmware vollständig übertragen, Mainboard verarbeitet noch](LTE_upload_fertig.png)
 
-Seit v0.5.5 bewertet der Updater Mainboard-Erfolg und LTE-Betrieb getrennt. Eine laufgebundene Abschlussmeldung und die bestätigte Zielversion bzw. ein qualifizierter Versionsnachweis erlauben den nachträglichen Abschluss. 100 % Übertragung allein reichen nicht aus.
-
-Bleibt der Abschluss unklar, sichert der Runner den Zustand und behält die Sperre. Über **Status prüfen** kann ein später nachgewiesener Abschluss erkannt werden. Bei nachgewiesenem Mainboard-Erfolg kann der Updater einen manuellen LTE-Modem-Neustart freigeben; die Zielversion wird möglichst automatisch bestätigt. Bitte keinen Neustart erzwingen und kein zweites Update starten.
-
-Erst die ausdrückliche Erfolgsmeldung bestätigt den abgeschlossenen Mainboard-Updatepfad:
+Sobald **„Das Mainboard-Firmwareupdate wurde erfolgreich abgeschlossen.“** erscheint, ist das Update des Mainboards bestätigt. Wenn das LTE-Modem danach noch nicht bereit ist, heißt das nicht, dass das Mainboard-Update fehlgeschlagen ist. **LTE-Modem nur neu starten, wenn der Updater den Neustart ausdrücklich freigibt.** Keinen Neustart erzwingen.
 
 ![Firmwareupdate erfolgreich abgeschlossen](LTE_update_erfolgreich.png)
 
 ## 6. Status und Wiederaufnahme der Anzeige
 
-Der Updatezustand wird auf dem LTE-Modem gespeichert. Falls Windows, die GUI oder ADB während des Updates kurzzeitig nicht erreichbar sind:
+**Verbindung unterbrochen?** Ein bereits gestartetes Update läuft auf dem LTE-Modem weiter.
 
-1. Verbindung wiederherstellen bzw. ADB erneut verbinden.
-2. Unterhalb der Updateanzeige bzw. bei den Protokoll-Schaltflächen **Status prüfen** wählen.
-3. Der FoxAir Updater liest den gespeicherten Runner-Zustand erneut ein.
+1. Verbindung zum LTE-Modem wiederherstellen.
+2. Im Updater **Status prüfen** klicken. Damit siehst du den aktuellen Stand, ohne ein zweites Update zu starten.
 
-Dabei wird **kein zweiter Updatevorgang gestartet**.
-
-Ein sicherer Abbruch ist nur möglich, solange noch keine Firmwareübertragung zum Mainboard begonnen hat. Nach Beginn der Firmwareübertragung bleibt der originale LTE-Dienst für den laufenden Mainboard-OTA autoritativ.
+Kann der Updater den Abschluss noch nicht bestätigen, bleibt ein weiteres Update gesperrt. Warte weiter oder sichere bei einer Fehlermeldung das Protokoll. Ein sicherer Abbruch ist nur möglich, solange noch keine Firmware an das Mainboard übertragen wurde.
 
 ## 7. Protokoll sichern
 
@@ -135,19 +129,8 @@ Unter **Erweitert** befinden sich Optionen, die im normalen Ablauf normalerweise
 
 Die Wartungsfunktionen für persistente Statistikzähler gehören **nicht** zum normalen Firmwareupdate und sollten nur gezielt verwendet werden.
 
-## Kurzfassung
+## Für Fortgeschrittene
 
-1. Update-ZIP lokal entpacken.
-2. LTE-Modem verbinden und **ADB prüfen**.
-3. **Firmwareupdate** öffnen.
-4. **Update-Datei…** → JSON-Datei auswählen.
-5. **Vorprüfung** ausführen.
-6. Nur bei erfolgreicher Vorprüfung den Haken **Risiko des Firmwareupdates verstanden.** setzen.
-7. **Firmwareupdate starten** anklicken und Sicherheitsabfrage bestätigen.
-8. Wärmepumpe/LTE-Modem während des Vorgangs nicht stromlos machen.
-9. 100 % Übertragung noch **nicht** als Abschluss betrachten.
-10. Bis zur ausdrücklichen Erfolgsmeldung warten.
-11. Bei Verbindungsverlust nach Wiederherstellung **Status prüfen** verwenden; dadurch wird kein zweiter OTA gestartet.
-12. Anschließend bei Bedarf **Protokoll speichern…** und die automatischen Logs sichern.
+Beim Remoteweg stellt der Raspberry Pi der Windows-GUI standardmäßig **ADB auf TCP 5038** und zusätzlich den ausschließlich lesenden **PHNIX-Debugstream auf TCP 5039** bereit. In der Windows-GUI wird nur die Raspberry-Pi-IP mit ADB-Port `5038` eingetragen; der Debugkanal verwendet automatisch denselben Host auf **ADB-Port + 1**.
 
-Real erfolgreich durchgeführt wurden unter anderem **V3.3 → V3.4**, **V1.2 (Auslieferungszustand) → V3.4**, vollständige Updates auf **V3.5** sowie der Downgrade **V3.5 → V3.4**. Die untersuchte V3.5 stammt aus einer BlueLine und gehört zur selben `82400644`-Firmwarelinie wie die entsprechenden GreenLine-Geräte.
+Seit v0.5.5 prüft der Updater den Abschluss des Mainboard-Updates getrennt vom Betriebszustand des LTE-Modems. Ein nachträglicher Abschluss erfordert eine Abschlussmeldung, die zu diesem Updatevorgang gehört, und die bestätigte Zielversion bzw. einen qualifizierten Versionsnachweis. Die Zielversion wird möglichst automatisch bestätigt. Bei unklarem Abschluss speichert der Runner den Zustand und behält die Updatesperre. Nach Beginn der Übertragung steuert der originale LTE-Dienst das laufende Mainboard-Update.
