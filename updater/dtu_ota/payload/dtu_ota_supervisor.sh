@@ -1942,13 +1942,32 @@ hook_runtime_markers_present() {
     return 1
 }
 
+hook_process_running() {
+    # A hook process executes the hook script itself: the first argument
+    # that is not an interpreter (sh, busybox, qemu-*) names it, as in
+    # "sh <run>/payload/runtime_hook ...".  A command line that only mentions
+    # the name elsewhere ("sh -c" strings, cat/tail of the file) is no hook.
+    # Cheap pre-filter, then the exact check.
+    for hp in /proc/[0-9]*; do
+        test "${hp##*/}" = "$$" && continue
+        case "$(tr '\000' ' ' 2>/dev/null < "$hp/cmdline" || true)" in *runtime_hook*) ;; *) continue ;; esac
+        hp_hit=$(tr '\000' '\n' 2>/dev/null < "$hp/cmdline" | head -n 4 | sed 's#.*/##' |
+            while IFS= read -r hp_arg || test -n "$hp_arg"; do
+                case "$hp_arg" in
+                    qemu-*|busybox|toybox|sh|ash|bash|dash|mksh) continue ;;
+                    runtime_hook|phnix_ota_runtime_hook|phnix_ota_runtime_hook_v10|.phnix_ota_runtime_hook.new) echo hook ;;
+                esac
+                break
+            done)
+        test -n "$hp_hit" && return 0
+    done
+    return 1
+}
+
 hook_runtime_stale() {
     # A marker is stale only if nothing could still own it.
     debugger_processes_running && return 1
-    for hp in /proc/[0-9]*; do
-        test "${hp##*/}" = "$$" && continue
-        case "$(tr '\000' ' ' < "$hp/cmdline" 2>/dev/null || true)" in *phnix_ota_runtime_hook*) return 1 ;; esac
-    done
+    hook_process_running && return 1
     case "$1" in ''|*[!0-9]*) return 1 ;; esac
     test "$(awk '/^TracerPid:/ {print $2}' "/proc/$1/status" 2>/dev/null)" = 0 || return 1
     return 0

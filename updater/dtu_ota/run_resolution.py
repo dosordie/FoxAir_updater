@@ -151,9 +151,29 @@ def _hook_markers(adb) -> list[str]:
     return present
 
 
+# A hook process executes the hook script itself: the first argument that is
+# not an interpreter (sh, busybox, qemu-*) names it, as in
+# "sh <run>/payload/runtime_hook ...". A command line that only mentions the
+# name elsewhere ("sh -c" strings, cat/tail of the file) is no hook. Same rule
+# as hook_process_running() in the v0.5.5 supervisors. Prints PIDs.
+_HOOK_PROCESS_SCAN = r"""for p in /proc/[0-9]*; do
+    test "${p##*/}" = "$$" && continue
+    case "$(tr '\000' ' ' 2>/dev/null < $p/cmdline)" in *runtime_hook*) ;; *) continue;; esac
+    h=$(tr '\000' '\n' 2>/dev/null < $p/cmdline | head -n 4 | sed 's#.*/##' |
+        while IFS= read -r a || test -n "$a"; do
+            case "$a" in
+                qemu-*|busybox|toybox|sh|ash|bash|dash|mksh) continue;;
+                runtime_hook|phnix_ota_runtime_hook|phnix_ota_runtime_hook_v10|.phnix_ota_runtime_hook.new) echo hook;;
+            esac
+            break
+        done)
+    test -n "$h" && echo "FOXAIR_HOOK_PID ${p##*/}"
+done"""
+
+
 def _hook_processes(adb) -> list[str]:
-    raw = adb.shell("ps 2>/dev/null || true")
-    return [line.strip() for line in raw.splitlines() if "phnix_ota_runtime_hook" in line]
+    raw = adb.shell(_HOOK_PROCESS_SCAN + "\ntrue")
+    return [line.split()[1] for line in raw.splitlines() if line.startswith("FOXAIR_HOOK_PID ")]
 
 
 def _service_traced(adb) -> bool:
@@ -237,11 +257,33 @@ def _transfer_complete(status: dict[str, Any], package: dict[str, Any]) -> bool:
                 and offset < length + BLOCK_SIZE and length - offset < BLOCK_SIZE)
 
 
+def _reconcile(adb, run_dir: str, run_id: str) -> None:
+    """Let the run's own pinned supervisor record late board evidence first.
+
+    The runner may exit before a delayed C36E 5 arrives; its ``classify``
+    action (v0.5.4 and v0.5.5) counts such events into status.json under the
+    control lock. Without this, the event count in the status would not match
+    the C36E history and the evidence would stay at transfer-complete.
+    ``classify`` never signals, restarts or resumes anything and never
+    touches OTA_INFO; it is the same step ``DtuOtaClient.status`` runs. Best
+    effort: a failure leaves the status as it was, and assess stays fail-closed.
+    """
+    try:
+        adb.shell(
+            f"SH=/system/bin/sh; test -x \"$SH\" || SH=/bin/sh; "
+            f"test -r '{run_dir}/payload/dtu_ota_supervisor.sh' && "
+            f"\"$SH\" '{run_dir}/payload/dtu_ota_supervisor.sh' classify '{run_id}' >/dev/null 2>&1; true",
+            check=False)
+    except TransportError:
+        pass
+
+
 def assess(adb, run_id: str | None = None, *, display_wire: str | None = None) -> Assessment:
     """Read-only evaluation of the run that holds (or held) the OTA lock."""
     lock_owner = _cat(adb, f"{REMOTE_BASE}/active.lock/run_id").strip() or None
     run_id = _run_id(run_id or lock_owner)
     run_dir = f"{REMOTE_BASE}/runs/{run_id}"
+    _reconcile(adb, run_dir, run_id)
     status = _json(adb, f"{run_dir}/status.json")
     if status.get("schema") != STATUS_SCHEMA or status.get("run_id") != run_id:
         raise RunResolutionError("Status passt nicht zum Lauf")
@@ -416,8 +458,9 @@ def _no_debugger_script() -> str:
     # (it runs a pushed file), but skip $$ regardless.
     return r"""for p in /proc/[0-9]*; do
     test "${p##*/}" = "$$" && continue
-    case "$(tr '\000' ' ' < $p/cmdline 2>/dev/null)" in *gdbserver*|gdb\ *|*/gdb\ *|*' gdb '*|*phnix_ota_runtime_hook*) echo FOXAIR_RESOLVE_DEBUGGER; exit 7;; esac
+    case "$(tr '\000' ' ' < $p/cmdline 2>/dev/null)" in *gdbserver*|gdb\ *|*/gdb\ *|*' gdb '*) echo FOXAIR_RESOLVE_DEBUGGER; exit 7;; esac
 done
+""" + _HOOK_PROCESS_SCAN.replace('echo "FOXAIR_HOOK_PID ${p##*/}"', "{ echo FOXAIR_RESOLVE_DEBUGGER; exit 7; }") + r"""
 for s in $(pidof phnixIot4G 2>/dev/null); do
     test "$(awk '/^TracerPid:/ {print $2}' /proc/$s/status 2>/dev/null)" = 0 || { echo FOXAIR_RESOLVE_DEBUGGER; exit 7; }
 done

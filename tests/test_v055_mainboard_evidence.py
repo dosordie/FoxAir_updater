@@ -227,7 +227,8 @@ class StaleHookMarkerTests(unittest.TestCase):
                           + "awk() { case \"$*\" in *TracerPid*) echo \"$TRACER\";; *) command awk \"$@\";; esac; }\n"
                           + "DBG=no TRACER=0\n"
                           + "".join(function(source, n) for n in
-                                    ("hook_runtime_markers_present", "hook_runtime_stale", "archive_stale_hook_runtime"))
+                                    ("hook_runtime_markers_present", "hook_process_running", "hook_runtime_stale",
+                                     "archive_stale_hook_runtime"))
                           + "check() { if hook_runtime_markers_present; then hook_runtime_stale 4242 && archive_stale_hook_runtime || return 72; fi; return 0; }\n"
                           + "expect() { set +e; check; rc=$?; set -e; test \"$rc\" = \"$1\" || { echo \"rc=$rc want $1\"; exit 1; }; }\n"
                           + body)
@@ -251,6 +252,22 @@ test ! -e "$HOOK_RUNTIME"
 archived=$(cat "$RUN_DIR/stale-hook-runtime-archived")
 test -e "$archived/run.active"
 expect 0
+""")
+
+    def test_only_real_hook_processes_block(self):
+        # A command line that merely mentions the hook name (a shell -c
+        # string, a viewer) must not block; a process running the hook does.
+        self.run_both("""
+mkdir -p "$HOOK_RUNTIME" "$RUN_DIR/payload"; : > "$HOOK_RUNTIME/run.active"
+printf 'while :; do sleep 1; done\\n' > "$RUN_DIR/payload/runtime_hook"
+sh -c 'while :; do sleep 1; done; : phnix_ota_runtime_hook runtime_hook' >/dev/null 2>&1 & mention=$!
+sh "$RUN_DIR/payload/runtime_hook" run --status x >/dev/null 2>&1 & real=$!
+sleep 1
+expect 72
+kill "$real"; wait "$real" 2>/dev/null || true
+expect 0
+test ! -e "$HOOK_RUNTIME"
+kill "$mention"; wait "$mention" 2>/dev/null || true
 """)
 
     def test_cleanup_accepts_discarded(self):

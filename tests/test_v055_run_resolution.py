@@ -143,6 +143,44 @@ class RunResolutionTests(unittest.TestCase):
         (self.run_dir / "hook-status.json.c36e").write_text("1 12\n3 12\n6 12\n")
         self.assertEqual(rr.assess(self.adb).evidence, "transfer-complete")
 
+    def test_late_c36e5_is_reconciled_by_the_runs_supervisor_first(self):
+        # The runner exited after C36E 3; C36E 5 arrived later and is only in
+        # the history file. The run's pinned supervisor (classify) counts it.
+        self.write_status(field_status(boot_id=BOOT, phase="recovery-required", c36e_event_count=4))
+        self.assertEqual(rr.assess(self.adb).evidence, "transfer-complete")  # no supervisor: unchanged
+        payload = self.run_dir / "payload"
+        payload.mkdir()
+        (payload / "dtu_ota_supervisor.sh").write_text(
+            'test "$1" = classify && test "$2" = "%s" || exit 9\n'
+            "sed -i 's/\"c36e_event_count\":4/\"c36e_event_count\":5/' '%s'\n"
+            % (RUN, self.run_dir / "status.json"))
+        item = rr.assess(self.adb)
+        self.assertEqual(self.status()["c36e_event_count"], 5)
+        # Same boot, unchanged service process: C36E 5 without a version proof.
+        self.assertEqual((item.evidence, item.dtu_restart_allowed), ("c36e5", True))
+
+    def test_reconcile_failure_keeps_assess_fail_closed(self):
+        self.write_status(field_status(c36e_event_count=4))
+        payload = self.run_dir / "payload"
+        payload.mkdir()
+        (payload / "dtu_ota_supervisor.sh").write_text("echo broken >&2; exit 3\n")
+        self.assertEqual(rr.assess(self.adb).evidence, "transfer-complete")
+
+    def test_only_real_hook_processes_count(self):
+        hook = Path(self.temp.name) / "payload" / "runtime_hook"
+        hook.parent.mkdir()
+        hook.write_text("while :; do sleep 1; done\n")
+        mention = subprocess.Popen(["sh", "-c", "while :; do sleep 1; done; : phnix_ota_runtime_hook runtime_hook"],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(mention.wait)
+        self.addCleanup(mention.kill)
+        self.assertEqual(rr._hook_processes(self.adb), [])
+        real = subprocess.Popen(["sh", str(hook), "run", "--status", "x"],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(real.wait)
+        self.addCleanup(real.kill)
+        self.assertIn(str(real.pid), rr._hook_processes(self.adb))
+
     def test_same_boot_old_process_needs_proven_change(self):
         self.write_status(field_status(boot_id=BOOT))
         with mock.patch.object(rr, "_start_uptime", lambda adb, pid: 100):
