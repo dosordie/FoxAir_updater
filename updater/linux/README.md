@@ -86,7 +86,7 @@ Der autonome Runner übernimmt insbesondere:
 - zusätzliche Abschlussüberwachung (15 Minuten nach der Übertragung bzw. anhaltender Debugger-Tracing-Stopp);
 - maximal drei automatische Recovery-Vorgänge pro OTA-Lauf.
 
-Mainboard-Erfolg, Hook-Cleanup und Zielversionsnachweis werden getrennt bewertet. Ein nicht bestätigter Abschluss hält die Update-Sperre und erhält die Diagnose. Die manuelle Kommunikations-Recovery und der manuelle Modem-Neustart nach mindestens 45 Minuten Gesamtupdatedauer sind bei bestätigtem Mainboard-Abschluss und bestandenen Sicherheitsprüfungen auch auf unterstützten DTUs verfügbar (Bedienung über die Windows-GUI). Nach dem Neustart ist die Zielversion erneut am Display zu bestätigen. Automatischer Detach bei festgefahrenem Abschluss und experimentelle C544-Versionsabfrage bleiben auf das QEMU-Lab beschränkt; es gibt keinen automatischen Modem-Neustart.
+Seit v0.5.5 werden Mainboard-Erfolg, LTE-Betrieb und Bereitschaft für das nächste Update unabhängig bewertet. Bei eindeutig nachgewiesenem Mainboard-Erfolg kann der Updater einen manuellen LTE-Modem-Neustart ohne die bisherige 45-Minuten-Wartezeit freigeben. Die Zielversion wird nach Möglichkeit passiv aus dem DTU-Dienst gelesen; die Display-Bestätigung bleibt eine Rückfalloption. Ein unklarer Abschluss bleibt gesichert. Kein automatischer Modem-Neustart; automatischer Detach und experimentelle Debugger-Versionsabfrage bleiben Lab-only. Die erweiterten Abschluss- und Verwerfungsfunktionen werden über die Windows-GUI bedient.
 
 MQTT bleibt beim normalen Vollupdate verbunden.
 

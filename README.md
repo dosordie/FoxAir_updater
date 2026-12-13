@@ -191,7 +191,9 @@ Dazu gehören unter anderem:
 - kontrollierter Neustart des PHNIX-Dienstes bzw. des LTE-Modems unter **Erweitert**;
 - Wartung ausgewählter interner Statistikzähler.
 
-Der separate LTE-Modem-Neustart ist für den Leerlauf vorgesehen. Während eines unklaren OTA stehen die kontrollierte Kommunikations-Recovery und nach mindestens 45 Minuten der LTE-Neustart auf unterstützten DTUs nur als manuelle Aktionen zur Verfügung; danach ist die Zielversion am Display erneut zu bestätigen. Automatische Recovery und die Debugger-Versionsabfrage bleiben auf das QEMU-Lab beschränkt. Ein automatischer Modem-Neustart durch den Updater findet nicht statt.
+Seit v0.5.5 werden Mainboard-Erfolg, LTE-Betrieb und Bereitschaft für das nächste Update unabhängig bewertet. Bei eindeutig nachgewiesenem Mainboard-Erfolg kann der Updater einen manuellen LTE-Modem-Neustart ohne die bisherige 45-Minuten-Wartezeit freigeben. Die Zielversion wird nach Möglichkeit passiv aus dem DTU-Dienst gelesen; die Display-Bestätigung bleibt eine Rückfalloption. Ein unklarer Abschluss bleibt gesichert. Kein automatischer Modem-Neustart; automatischer Detach und experimentelle Debugger-Versionsabfrage bleiben Lab-only.
+
+Unter **Erweitert** können alte Updatevorgänge nachträglich abgeschlossen oder nach Sicherheitsprüfung und Diagnosesicherung bewusst ohne Erfolgsmeldung verworfen werden. Die Vorprüfung bewertet den tatsächlichen DTU-Zustand vor jedem neuen Update.
 
 Für ein normales Update sollten diese Einstellungen unverändert bleiben.
 

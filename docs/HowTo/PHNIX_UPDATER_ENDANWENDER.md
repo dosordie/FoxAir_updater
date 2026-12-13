@@ -110,7 +110,7 @@ C350
 > [!WARNING]
 > **100 % C5A8 ist noch kein erfolgreicher Abschluss.** Es bedeutet nur, dass alle Firmwaredaten übertragen wurden.
 
-Erst **C36E Status 5 / Board-Step 12** gilt als terminaler Mainboard-Erfolg.
+Seit v0.5.5 werden Mainboard-Erfolg (laufgebundener C36E Status 5 mit Zielversionsnachweis bzw. qualifizierter C544-Ersatznachweis) und DTU-Betrieb getrennt bewertet.
 
 Vor dem ersten C5A8 kann ein kontrollierter Recovery-/Restorepfad noch zulässig sein. Nach Authority bzw. begonnenem Transfer darf ein generischer Host-/Monitoringfehler den Originaldienst nicht mehr zwangsweise zurücksetzen. Wenn die sichere Beobachtung nach dieser Grenze verloren geht, behält der Runner den aktiven Lock und die Diagnosedaten zur manuellen Beurteilung bei.
 
@@ -162,7 +162,7 @@ Die vollständige Firmware-/Manifestprüfung ist beim normalen `update` immer ak
 
 Nach dem Start hängt der Mainboard-OTA nicht mehr von einer dauerhaft bestehenden Raspberry-Pi-/Linux-/ADB-Verbindung ab. Der autonome DTU-Runner kann bei einem Ausfall von `phnixIot4G` den Dienst kontrolliert neu starten, das Runtime-Monitoring erneut anbinden und einen bereits begonnenen Transfer anhand des persistenten OTA-Zustands weiterführen. Zusätzlich existiert ein Stall-Recovery-Pfad für ausbleibenden C5A8-Fortschritt.
 
-Bei `success` oder `same-version` wird zuerst ein lokales Diagnosearchiv erzeugt und verifiziert. Erst danach bestätigt der Host das terminale Ergebnis und entfernt die zu diesem Lauf gehörenden FoxAir-Updater-Daten vom LTE-Modem. Fehler- und Recovery-Daten bleiben dagegen erhalten.
+Bei `success`, `mainboard-success` oder `same-version` wird zuerst ein lokales Diagnosearchiv erzeugt und verifiziert. Erst danach bestätigt der Host das terminale Ergebnis und entfernt die zu diesem Lauf gehörenden FoxAir-Updater-Daten vom LTE-Modem. Fehler- und Recovery-Daten bleiben dagegen erhalten.
 
 ### Raspberry Pi als Server für die Windows-GUI
 

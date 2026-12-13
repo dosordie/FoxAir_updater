@@ -1,6 +1,6 @@
 # Firmware-Update mit dem FoxAir Updater unter Windows
 
-Stand: 28. September 2026
+Stand: 13. Dezember 2026
 
 Diese Anleitung beschreibt **nur den normalen Firmware-Update-Ablauf für Endanwender unter Windows**.
 
@@ -92,9 +92,9 @@ Nach Abschluss der eigentlichen Datenübertragung kann die Anzeige bereits 100 %
 
 ![Firmware vollständig übertragen, Mainboard verarbeitet noch](LTE_upload_fertig.png)
 
-Technisch setzt der reguläre Abschluss die finale Mainboard-Rückmeldung **C36E Status 5 / Board-Step 12** und einen bestätigten Abschluss des OTA-Hooks voraus. Ein Verbindungsabbruch oder das Erreichen von 100 % darf nicht als Erfolg interpretiert werden.
+Seit v0.5.5 bewertet der Updater Mainboard-Erfolg und LTE-Betrieb getrennt. Eine laufgebundene Abschlussmeldung und die bestätigte Zielversion bzw. ein qualifizierter Versionsnachweis erlauben den nachträglichen Abschluss. 100 % Übertragung allein reichen nicht aus.
 
-Bleibt der Abschluss unklar, greift seit v0.5.4 eine zusätzliche Abschlussüberwachung. Der Runner sichert den Zustand, behält die Sperre und ermöglicht die Diagnose. Über **Status prüfen** kann ein später nachgewiesener Abschluss erkannt werden. Bitte keinen Neustart erzwingen und kein zweites Update starten.
+Bleibt der Abschluss unklar, sichert der Runner den Zustand und behält die Sperre. Über **Status prüfen** kann ein später nachgewiesener Abschluss erkannt werden. Bei nachgewiesenem Mainboard-Erfolg kann der Updater einen manuellen LTE-Modem-Neustart freigeben; die Zielversion wird möglichst automatisch bestätigt. Bitte keinen Neustart erzwingen und kein zweites Update starten.
 
 Erst die ausdrückliche Erfolgsmeldung bestätigt den abgeschlossenen Mainboard-Updatepfad:
 

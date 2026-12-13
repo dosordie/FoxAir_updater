@@ -1,0 +1,6 @@
+FoxAir Updater Windows Stable v0.5.5
+
+Explicit release request for main.
+Release: windows-v0.5.5
+Validated development commit: 0dc56bd1159a972211e49017130573f8b8f2436a
+CI and Windows build successful; maintainer approved release.
