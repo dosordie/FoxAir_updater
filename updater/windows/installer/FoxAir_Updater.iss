@@ -1,6 +1,6 @@
 #define MyAppName "FoxAir Updater"
 #define MyAppExeName "FoxAir_Updater.exe"
-#define MyAppVersion "0.5.5"
+#define MyAppVersion "0.6.0"
 #define MyAppPublisher "DosOrDie"
 
 [Setup]
