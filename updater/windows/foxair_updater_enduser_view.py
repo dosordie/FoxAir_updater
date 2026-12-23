@@ -165,6 +165,8 @@ class MainWindow(runtime.MainWindow):
                 label.setStyleSheet(BANNER_STYLE)
                 break
         self.update_btn.setStyleSheet(START_BUTTON_STYLE)
+        # Same blue for the main action of the backup page.
+        self.backup_button.setStyleSheet(START_BUTTON_STYLE)
 
     @staticmethod
     def _link_button(text: str, url: str) -> QPushButton:
