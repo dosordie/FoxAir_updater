@@ -62,6 +62,52 @@ class OriginalStateTests(unittest.TestCase):
         self.assertTrue(result["original_ok"])
         self.assertTrue(all(result["checks"].values()))
 
+    def test_physical_service_never_triggers_the_lab_lookup(self):
+        adb = FakeAdb()
+        result = original_state.original_state_snapshot(adb)
+        self.assertTrue(result["original_ok"])
+        self.assertFalse(result["lab_emulated_service"])
+        self.assertFalse(any("tls-lab" in command for command in adb.commands))
+
+    def test_missing_physical_service_without_lab_stays_not_original(self):
+        adb = FakeAdb()
+        adb.values["pidof phnixIot4G"] = ""
+        result = original_state.original_state_snapshot(adb)
+        self.assertFalse(result["original_ok"])
+        self.assertFalse(result["checks"]["single_service"])
+        self.assertFalse(result["lab_emulated_service"])
+
+    def _lab_adb(self, cmdline="/usr/bin/qemu-arm-static -L /lab /data/phnixIot4G.tls-lab"):
+        adb = FakeAdb()
+        adb.values["pidof phnixIot4G"] = ""
+        adb.values = {
+            original_state.LAB_SERVICE_PIDS_COMMAND: "3003",
+            "readlink /proc/3003/exe": "/usr/bin/qemu-arm-static",
+            "/proc/3003/cmdline": cmdline,
+            **adb.values,
+        }
+        return adb
+
+    def test_qemu_lab_service_is_recognised_like_the_runtime_hook(self):
+        adb = self._lab_adb()
+        result = original_state.original_state_snapshot(adb)
+        self.assertTrue(result["lab_emulated_service"])
+        self.assertEqual(result["service_pids"], ["3003"])
+        self.assertTrue(result["checks"]["service_path"])
+        self.assertTrue(result["original_ok"])
+
+    def test_lab_lookup_requires_marker_and_qemu_executable(self):
+        command = original_state.LAB_SERVICE_PIDS_COMMAND
+        self.assertTrue(command.startswith("if test -f '/data/phnixIot4G.tls-lab'; then "))
+        self.assertIn("*/qemu-arm|*/qemu-arm-static) ;; *) continue ;;", command)
+        self.assertIn("*qemu-arm*phnixIot4G.tls-lab*", command)
+
+    def test_lab_process_running_something_else_is_not_the_original_path(self):
+        adb = self._lab_adb(cmdline="/usr/bin/qemu-arm-static /data/phnixIot4G.tls-lab.patched")
+        result = original_state.original_state_snapshot(adb)
+        self.assertFalse(result["checks"]["service_path"])
+        self.assertFalse(result["original_ok"])
+
     def test_original_state_rejects_invalid_ota_info_crc(self):
         adb = FakeAdb()
         adb.ota_info = bytes(220)

@@ -58,9 +58,41 @@ def _read(adb: AdbClient, path: str) -> str:
     return adb.shell(f"cat '{path}' 2>/dev/null || true").strip()
 
 
-def _service_pids(adb: AdbClient) -> list[str]:
+LAB_SERVICE_MARKER = "/data/phnixIot4G.tls-lab"
+# Same lab detection as the runtime hook and the supervisor: only with the lab
+# marker file AND a process whose executable is qemu-arm running the lab copy
+# of the service. A physical DTU has neither, and pidof finds its service first.
+LAB_SERVICE_PIDS_COMMAND = (
+    f"if test -f '{LAB_SERVICE_MARKER}'; then "
+    "for p in /proc/[0-9]*; do "
+    "case \"$(readlink \"$p/exe\" 2>/dev/null)\" in */qemu-arm|*/qemu-arm-static) ;; *) continue ;; esac; "
+    "cmd=$(tr '\\000' ' ' < \"$p/cmdline\" 2>/dev/null); "
+    "case \"$cmd\" in *qemu-arm*phnixIot4G.tls-lab*) echo \"${p#/proc/}\" ;; esac; "
+    "done; fi"
+)
+
+
+def _native_service_pids(adb: AdbClient) -> list[str]:
     raw = adb.shell("pidof phnixIot4G 2>/dev/null || true")
     return [item for item in raw.split() if item.isdigit()]
+
+
+def _service_pids_with_mode(adb: AdbClient) -> tuple[list[str], bool]:
+    """Service PIDs and whether they belong to the QEMU lab service.
+
+    The lab lookup runs only when pidof finds no native service, so a
+    physical DTU is checked exactly as before.
+    """
+    pids = _native_service_pids(adb)
+    if pids:
+        return pids, False
+    raw = adb.shell(LAB_SERVICE_PIDS_COMMAND, check=False)
+    lab = [item for item in raw.split() if item.isdigit()]
+    return (lab, True) if lab else ([], False)
+
+
+def _service_pids(adb: AdbClient) -> list[str]:
+    return _service_pids_with_mode(adb)[0]
 
 
 def _watchdog_pids(adb: AdbClient) -> list[str]:
@@ -108,13 +140,21 @@ def _ota_info_snapshot(adb: AdbClient) -> dict[str, Any]:
 
 
 def original_state_snapshot(adb: AdbClient) -> dict[str, Any]:
-    pids = _service_pids(adb)
+    pids, lab_service = _service_pids_with_mode(adb)
     service_pid = pids[0] if len(pids) == 1 else ""
     service_path = (
         adb.shell(f"readlink /proc/{service_pid}/exe 2>/dev/null || true")
         if service_pid
         else ""
     )
+    if lab_service and service_pid:
+        # Under QEMU the executable is qemu-arm; the service is its argument.
+        lab_cmdline = adb.shell(
+            f"tr '\\000' ' ' < /proc/{service_pid}/cmdline 2>/dev/null || true"
+        )
+        service_path = (
+            LAB_SERVICE_MARKER if f"{LAB_SERVICE_MARKER} " in lab_cmdline + " " else ""
+        )
     service_sha256 = adb.shell(
         f"sha256sum '{REMOTE_SERVICE}' 2>/dev/null | awk '{{print $1}}'"
     ).upper()
@@ -157,7 +197,7 @@ def original_state_snapshot(adb: AdbClient) -> dict[str, Any]:
 
     checks = {
         "single_service": len(pids) == 1,
-        "service_path": service_path == REMOTE_SERVICE,
+        "service_path": service_path == (LAB_SERVICE_MARKER if lab_service else REMOTE_SERVICE),
         "service_original": service_sha256 == EXPECTED_SERVICE_SHA256,
         "service_untraced": tracer == "0",
         "service_not_stopped": "T (stopped)" not in service_state,
@@ -179,6 +219,7 @@ def original_state_snapshot(adb: AdbClient) -> dict[str, Any]:
         "checks": checks,
         "service_pid": service_pid or None,
         "service_pids": pids,
+        "lab_emulated_service": lab_service,
         "service_path": service_path or None,
         "service_sha256": service_sha256 or None,
         "service_state": service_state,
