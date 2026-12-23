@@ -21,7 +21,7 @@ import sys
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon
 from PySide6.QtWidgets import (
     QApplication,
@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
@@ -114,8 +115,48 @@ class AdbPollSignals(QObject):
     result = Signal(int, str, str)
 
 
+GERMAN_BUTTON_TEXTS = {
+    QMessageBox.StandardButton.Yes: "Ja",
+    QMessageBox.StandardButton.No: "Nein",
+    QMessageBox.StandardButton.Ok: "OK",
+    QMessageBox.StandardButton.Cancel: "Abbrechen",
+    QMessageBox.StandardButton.Close: "Schließen",
+    QMessageBox.StandardButton.Save: "Speichern",
+    QMessageBox.StandardButton.Discard: "Verwerfen",
+    QMessageBox.StandardButton.Retry: "Wiederholen",
+    QMessageBox.StandardButton.Ignore: "Ignorieren",
+    QMessageBox.StandardButton.Abort: "Abbrechen",
+}
+
+
+class GermanMessageBoxButtons(QObject):
+    """Shows Ja/Nein instead of Yes/No in every message box of the app.
+
+    Qt only translates its standard buttons when a qtbase translation file is
+    loaded; the portable build does not ship one. The filter sets the texts
+    when a box is shown, so it covers every existing QMessageBox call.
+    """
+
+    def eventFilter(self, obj, event):  # noqa: N802 - Qt API
+        if event.type() == QEvent.Type.Show and isinstance(obj, QMessageBox):
+            for button in obj.buttons():
+                text = GERMAN_BUTTON_TEXTS.get(obj.standardButton(button))
+                if text:
+                    button.setText(text)
+        return False
+
+
+def install_german_message_boxes(app: QApplication) -> GermanMessageBoxButtons:
+    button_filter = GermanMessageBoxButtons(app)
+    app.installEventFilter(button_filter)
+    return button_filter
+
+
 class MainWindow(runtime.MainWindow):
     def __init__(self):
+        app = QApplication.instance()
+        if app is not None and getattr(app, "_foxair_german_buttons", None) is None:
+            app._foxair_german_buttons = install_german_message_boxes(app)
         self._enduser_ready = False
         self._expert_view = False
         self._adb_poll_running = False
@@ -323,6 +364,11 @@ class MainWindow(runtime.MainWindow):
         if index < 0:
             return
         layout.insertWidget(index + 1, self.runner_abort_btn)
+        # The automatic status poll briefly marks the window busy. The abort
+        # button must neither flash grey nor swallow a click then: a click
+        # during a poll is carried out as soon as that poll has finished.
+        self.runner_abort_btn.clicked.disconnect()
+        self.runner_abort_btn.clicked.connect(self._enduser_abort_clicked)
         # The status page explanation moves with the button into its tooltip.
         for label in (getattr(self, "abort_summary_label", None),):
             if label is not None:
@@ -722,6 +768,26 @@ class MainWindow(runtime.MainWindow):
         if getattr(self, "_enduser_ready", False):
             self._refresh_enduser_widgets()
 
+    def _passive_poll_running(self) -> bool:
+        return bool(self.busy and getattr(self, "_passive_runner_poll", False))
+
+    def _enduser_abort_clicked(self) -> None:
+        if self._passive_poll_running():
+            self._abort_queued = True
+            self._pending_completion_click = self._run_queued_abort
+            self._buttons()
+            return
+        self._runner_abort()
+
+    def _run_queued_abort(self) -> None:
+        if not getattr(self, "_abort_queued", False):
+            return
+        self._abort_queued = False
+        if getattr(self, "_pending_completion_click", None) == self._run_queued_abort:
+            self._pending_completion_click = None
+        self._buttons()
+        self._runner_abort()
+
     def _refresh_enduser_widgets(self) -> None:
         if not getattr(self, "_enduser_ready", False):
             return
@@ -730,6 +796,24 @@ class MainWindow(runtime.MainWindow):
         # Safe abort: only while it is actually possible (before transfer).
         abort_possible = bool(self._runner_active and getattr(self, "_runner_abort_allowed", False))
         self.runner_abort_btn.setVisible(abort_possible)
+        abort_queued = bool(getattr(self, "_abort_queued", False))
+        self.runner_abort_btn.setText(
+            "Sicherer Abbruch wird vorbereitet …" if abort_queued else "Firmwareupdate sicher abbrechen")
+        if abort_queued:
+            self.runner_abort_btn.setEnabled(False)
+            if not self.busy:
+                QTimer.singleShot(0, self._run_queued_abort)
+        elif abort_possible and self._passive_poll_running() and self._adb_ready():
+            self.runner_abort_btn.setEnabled(True)
+
+        # Backup only reads files, but it must not compete with a running
+        # update for the ADB connection and the LTE-Modem.
+        if self._runner_active:
+            self.backup_button.setEnabled(False)
+            self.backup_button.setToolTip(
+                "Während ein Firmwareupdate läuft, ist kein Backup möglich.")
+        else:
+            self.backup_button.setToolTip("")
 
         # "Update hängt?"
         hang = self._hang_visibility()

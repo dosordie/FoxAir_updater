@@ -511,9 +511,8 @@ class MainWindow(legacy.MainWindow):
                 QMessageBox.information(
                     self,
                     "Vorprüfung erfolgreich",
-                    "Update-Datei und LTE-Modem wurden vollständig geprüft. Das Firmwareupdate "
-                    "wurde nicht gestartet, es wurden keine Firmwaredaten an das Mainboard übertragen "
-                    "und die Vorprüfungsdaten wurden wieder vom LTE-Modem entfernt.",
+                    "Update-Datei und LTE-Modem sind in Ordnung. Das Firmwareupdate "
+                    "kann gestartet werden.\n\nAm Mainboard wurde nichts verändert.",
                 )
             else:
                 QMessageBox.critical(

@@ -42,7 +42,13 @@ class EnduserViewSourceTests(unittest.TestCase):
                      "active_reboot_allowed(status)", "manual_recovery_scope(status)"):
             self.assertIn(gate, self.view)
         # The view may only hide or disable, never enable a runner action.
-        self.assertNotIn(".setEnabled(True)", self.view)
+        # Single exception: the safe-abort button stays clickable while the
+        # automatic status poll runs, under the same abort gate; the click is
+        # deferred until the poll has finished and _runner_abort re-checks it.
+        enables = [line.strip() for line in self.view.splitlines() if ".setEnabled(True)" in line]
+        self.assertEqual(enables, ["self.runner_abort_btn.setEnabled(True)"])
+        self.assertIn("elif abort_possible and self._passive_poll_running() and self._adb_ready():",
+                      self.view)
 
     def test_discard_stays_expert_only(self):
         self.assertNotIn("run_discard_btn", self.view)
@@ -185,6 +191,49 @@ class EnduserViewQtTests(unittest.TestCase):
         w._adb_poll_result(8, "none", "")
         self.assertTrue(w.connection_summary.isHidden())
         self.assertFalse(w.connection_steps.isHidden())
+
+    def test_message_boxes_show_german_yes_no(self):
+        box = self.view.QMessageBox(self.view.QMessageBox.Icon.Question, "Titel", "Text",
+                                    self.view.QMessageBox.StandardButton.Yes
+                                    | self.view.QMessageBox.StandardButton.No)
+        box.show()
+        self.app.processEvents()
+        texts = sorted(button.text() for button in box.buttons())
+        box.close()
+        self.assertEqual(texts, ["Ja", "Nein"])
+
+    def test_abort_stays_clickable_during_status_poll_and_runs_afterwards(self):
+        w = self.window
+        calls = []
+        w._runner_abort = lambda: calls.append("abort")
+        w._adb_ready = lambda: True
+        w._runner_active = True
+        w._runner_abort_allowed = True
+        w._passive_runner_poll = True
+        w.busy = True
+        w._buttons()
+        self.assertTrue(w.runner_abort_btn.isEnabled())
+        w.runner_abort_btn.click()
+        self.assertEqual(calls, [])
+        self.assertIn("vorbereitet", w.runner_abort_btn.text())
+        w.busy = False
+        w._passive_runner_poll = False
+        w._buttons()
+        self.app.processEvents()
+        self.assertEqual(calls, ["abort"])
+        self.assertEqual(w.runner_abort_btn.text(), "Firmwareupdate sicher abbrechen")
+        w._runner_active = False
+        w._runner_abort_allowed = False
+
+    def test_backup_is_locked_while_an_update_runs(self):
+        w = self.window
+        w._adb_ready = lambda: True
+        w._runner_active = True
+        w._buttons()
+        self.assertFalse(w.backup_button.isEnabled())
+        w._runner_active = False
+        w._buttons()
+        self.assertTrue(w.backup_button.isEnabled())
 
 
 if __name__ == "__main__":
