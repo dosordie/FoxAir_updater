@@ -15,9 +15,8 @@ Diese Anleitung beschreibt, wie man sich per **Micro-USB** mit dem LTE-Modem ver
 > **Systemvoraussetzung für die Windows-GUI:** Mindestens **Windows 10**. Windows 7 und Windows 8/8.1 werden vom FoxAir Updater nicht unterstützt. Der manuelle ADB-Weg ist davon unabhängig und hängt von der eingesetzten ADB-Version ab.
 
 > [!IMPORTANT]
-> Der Windows-Backup-Pfad wurde real getestet. ADB-Verbindung, Originalstatus und das read-only Backup der LTE-Dateien funktionieren sowohl mit lokal angeschlossenem Modem als auch über Remote-ADB zum Raspberry Pi.
->
-> Ein vollständiger Firmwarewechsel **V3.3 → V3.4** wurde inzwischen ebenfalls erfolgreich durchgeführt; das ist für das hier beschriebene Backup jedoch **nicht erforderlich**.
+> ADB-Verbindung, Originalstatus und das read-only Backup der LTE-Dateien funktionieren sowohl mit lokal angeschlossenem Modem als auch über Remote-ADB zum Raspberry Pi.
+
 
 > [!NOTE]
 > Die Backup-Funktionen verändern nichts am LTE-Modem. Die Windows-GUI verwendet dafür ausschließlich `adb pull`; bei den manuellen Wegen werden dieselben Dateien ebenfalls nur heruntergeladen.

@@ -78,9 +78,7 @@ Die Firmwaredatei wird vor dem Start geprüft. Ein Update wird nicht allein desh
 
 ### V3.5: BlueLine und GreenLine
 
-Die untersuchte V3.5 wurde von einer **FoxAir BlueLine (BL)** bezogen.
-
-Sie besitzt:
+Die V3.5 besitzt:
 
 - Mainboard-Softwarecode **`82400644`**
 - Firmwareversion **V3.5**
@@ -90,7 +88,7 @@ Der Softwarecode `82400644` ist unter anderem bei Geräten der GL- und BL-Reihen
 
 > **Die Mainboard-Firmware ist nicht grundsätzlich an die Bezeichnung BlueLine oder GreenLine gebunden. Entscheidend ist die gemeinsame Mainboard-Firmwarefamilie `82400644`.**
 
-Die vorliegende V3.5 aus einer BlueLine kann deshalb auch auf entsprechenden GreenLine-/GL-Geräten derselben `82400644`-Familie verwendet werden und umgekehrt.
+Die V3.5 kann deshalb auf entsprechenden BlueLine- und GreenLine-Geräten derselben `82400644`-Familie verwendet werden.
 
 Bei einem unbekannten Modell sollte trotzdem immer zuerst der tatsächlich ausgelesene Mainboard-Softwarecode geprüft werden.
 
