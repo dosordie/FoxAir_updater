@@ -36,6 +36,9 @@ jobs:
           if (-not $match.Success) { throw "Expected a stable x.y.z source version" }
           $nextPatch = [int]$match.Groups[3].Value + 1
           $version = "$($match.Groups[1].Value).$($match.Groups[2].Value).$nextPatch-dev.$env:GITHUB_RUN_NUMBER"
+          # Planned next release on work (larger GUI update): 0.6.0 instead of the next patch.
+          $nextRelease = "0.6.0"
+          if ($nextRelease) { $version = "$nextRelease-dev.$env:GITHUB_RUN_NUMBER" }
           $files = @(
             @{ path='updater/windows/foxair_updater_app.py'; pattern='(?m)^APP_VERSION\s*=\s*"[^"]+"'; replace="APP_VERSION = `"$version`"" },
             @{ path='updater/windows/foxair_updater_gui.py'; pattern='(?m)^APP_VERSION\s*=\s*"[^"]+"'; replace="APP_VERSION = `"$version`"" },

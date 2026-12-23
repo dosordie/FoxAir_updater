@@ -448,6 +448,79 @@ def create_bundle_from_saved_archive(
     }
 
 
+def create_host_only_bundle(
+    output: Path,
+    *,
+    host_log: Path | None = None,
+    host_log_dir: Path | None = None,
+    app_version: str = "unknown",
+    reason: str = "",
+) -> dict[str, object]:
+    """Save the local GUI log and today's Windows update logs without DTU data.
+
+    Used when neither the DTU nor a saved local DTU archive is available, for
+    example when ADB is not connected. Nothing on the DTU is read or changed.
+    """
+    day = datetime.now().strftime("%Y%m%d")
+    output = output.expanduser().resolve()
+    output.parent.mkdir(parents=True, exist_ok=True)
+
+    included: list[str] = []
+    host_logs: list[str] = []
+    with tempfile.NamedTemporaryFile(prefix="foxair-diagnostics-", suffix=".zip", delete=False, dir=output.parent) as tmp:
+        temp_path = Path(tmp.name)
+    try:
+        with zipfile.ZipFile(temp_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            if host_log and host_log.is_file():
+                text = redact_text(host_log.read_text(encoding="utf-8", errors="replace"))
+                archive.writestr("host/foxair-updater.log", text)
+                included.append("host/foxair-updater.log")
+
+            for path in _host_logs_for_day(host_log_dir, day):
+                text = redact_text(path.read_text(encoding="utf-8", errors="replace"))
+                archive.writestr(f"host/day/{path.name}", text)
+                host_logs.append(path.name)
+                included.append(f"host/day/{path.name}")
+
+            manifest = {
+                "schema": "foxair-diagnostic-bundle-v2",
+                "created_utc": datetime.now(timezone.utc).isoformat(),
+                "app_version": app_version,
+                "run_id": None,
+                "run_day": day,
+                "run_ids": [],
+                "host_logs": host_logs,
+                "included": included,
+                "missing": {"dtu": redact_text(reason) or "unavailable"},
+                "source": "host-only",
+                "dtu_data_included": False,
+                "privacy": {
+                    "firmware_included": False,
+                    "ota_info_binary_included": False,
+                    "statistics_binary_included": False,
+                    "text_redaction_applied": True,
+                },
+            }
+            archive.writestr("diagnostic_manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
+        os.replace(temp_path, output)
+    except Exception:
+        temp_path.unlink(missing_ok=True)
+        raise
+
+    return {
+        "ok": True,
+        "output": str(output),
+        "run_id": None,
+        "run_ids": [],
+        "run_day": day,
+        "host_logs": host_logs,
+        "included": included,
+        "missing": {"dtu": redact_text(reason) or "unavailable"},
+        "source": "host-only",
+        "dtu_data_included": False,
+    }
+
+
 def create_bundle(
     adb: AdbClient,
     output: Path,
@@ -459,13 +532,21 @@ def create_bundle(
 ) -> dict[str, object]:
     try:
         resolved = resolve_run_id(adb, run_id)
-    except RuntimeError:
+    except (RuntimeError, OSError) as error:
         # An explicit run-id must never silently resolve to another local run.
         if run_id:
             raise
         saved_archive = _latest_saved_dtu_archive(host_log_dir)
         if saved_archive is None:
-            raise
+            # v0.6.0: without a reachable DTU run and without a saved local
+            # DTU archive, still save everything that exists on this PC.
+            return create_host_only_bundle(
+                output,
+                host_log=host_log,
+                host_log_dir=host_log_dir,
+                app_version=app_version,
+                reason=str(error),
+            )
         return create_bundle_from_saved_archive(
             output,
             saved_archive,

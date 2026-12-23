@@ -1,6 +1,6 @@
 # Firmware-Update mit dem FoxAir Updater unter Windows
 
-Stand: 13. Dezember 2026
+Stand: 23. Dezember 2026 (FoxAir Updater ab v0.6.0)
 
 Diese Anleitung beschreibt **nur den normalen Firmware-Update-Ablauf für Endanwender unter Windows**.
 
@@ -22,11 +22,11 @@ Die Einrichtung der USB-/ADB-Verbindung zum LTE-Modem ist identisch mit dem Verb
 ## Kurzfassung
 
 1. Update-ZIP entpacken. Firmwaredatei und JSON-Datei im selben Ordner lassen.
-2. LTE-Modem verbinden. Im FoxAir Updater unter **Verbindung** prüfen, ob das Modem erkannt wird.
+2. LTE-Modem verbinden. Im FoxAir Updater unter **Verbindung** die drei Schritte abarbeiten, bis **LTE-Modem verbunden** angezeigt wird.
 3. **Firmwareupdate** öffnen, über **Update-Datei…** die JSON-Datei wählen und **Vorprüfung** starten.
 4. Nur bei erfolgreicher Vorprüfung den Risikohinweis abhaken, auf **Firmwareupdate starten** klicken und die Abfrage bestätigen.
 5. Auf die ausdrückliche Erfolgsmeldung warten. **100 % bedeuten nur, dass die Übertragung fertig ist. Wärmepumpe und LTE-Modem nicht ausschalten.**
-6. Wenn die Verbindung abbricht: wieder verbinden und **Status prüfen** wählen. Kein zweites Update starten.
+6. Wenn die Verbindung abbricht: wieder verbinden. Der Updater liest den Update-Status dann selbst. Kein zweites Update starten.
 
 ## 1. Updatepaket vorbereiten
 
@@ -47,9 +47,15 @@ Die JSON-Datei enthält die zum Update gehörenden Firmwareinformationen und Pr�
 
 ## 2. Verbindung zum LTE-Modem herstellen
 
-FoxAir Updater starten und unter **Verbindung** die ADB-Verbindung prüfen.
+FoxAir Updater starten. Die Startseite **Verbindung** führt in drei Schritten zur Verbindung. Oben im Kasten **Links / Infos** stehen alle Links (USB-Treiber, Android Platform Tools und Anleitungen).
 
-Das LTE-Modem muss erreichbar sein und von ADB im Status `device` erkannt werden.
+1. **LTE-Modem anschließen:** *Lokal* wählen, wenn das LTE-Modem per USB direkt an diesem Windows-PC hängt (dafür einmalig den SIMCom-USB-Treiber installieren), oder *Remote*, wenn es am Raspberry Pi hängt. Bei Remote die IP-Adresse des Raspberry Pi eintragen.
+2. **ADB-Programm (adb.exe):** Meist wird `adb.exe` automatisch gefunden; das wird dann angezeigt. Sonst die Android Platform Tools herunterladen und `adb.exe` auswählen.
+3. **Verbindung prüfen:** Der Updater prüft die ADB-Verbindung alle 10 Sekunden selbst. Grün mit **LTE-Modem verbunden** bedeutet, dass das Modem im Status `device` erkannt wird. Mit **ADB prüfen** bzw. **ADB neu verbinden** lässt sich das jederzeit von Hand auslösen.
+
+Steht die Verbindung, klappen Schritt 1 und 2 zu einer Zeile zusammen; über **Ändern…** lassen sie sich wieder öffnen. Die Statusleiste unten im Fenster zeigt jederzeit ADB-Verbindung, DTU-Version und den Zustand des Update-Laufs.
+
+Beim Verbinden liest der Updater den gespeicherten Update-Status des LTE-Modems einmal automatisch (nur lesend). So werden auch frühere, nicht abgeschlossene Updates erkannt, egal an welchem PC sie gestartet wurden.
 
 Falls die Verbindung noch nicht eingerichtet ist, zuerst die separate Anleitung verwenden:
 
@@ -86,6 +92,8 @@ Nach erfolgreicher Vorprüfung:
 
 Nach dem Start läuft das Update auf dem LTE-Modem weiter. Der Updater zeigt dir den Fortschritt an.
 
+Solange noch keine Firmwaredaten an das Mainboard übertragen werden (Vorbereitung, Vorprüfung, Dienstneustart), erscheint direkt unter **Firmwareupdate starten** der Button **Firmwareupdate sicher abbrechen**. Sobald die Übertragung beginnt, verschwindet er, weil ein sicherer Abbruch dann nicht mehr möglich ist.
+
 ![Laufendes Firmwareupdate im FoxAir Updater](LTE_update_aktiv.png)
 
 > [!IMPORTANT]
@@ -102,15 +110,32 @@ Sobald **„Das Mainboard-Firmwareupdate wurde erfolgreich abgeschlossen.“** e
 **Verbindung unterbrochen?** Ein bereits gestartetes Update läuft auf dem LTE-Modem weiter.
 
 1. Verbindung zum LTE-Modem wiederherstellen.
-2. Im Updater **Status prüfen** klicken. Damit siehst du den aktuellen Stand, ohne ein zweites Update zu starten.
+2. Der Updater liest den Update-Status beim Verbinden automatisch. Unter **Status / Wiederherstellung** kann er mit **Update-Status lesen** jederzeit erneut gelesen werden, ohne ein zweites Update zu starten.
 
-Kann der Updater den Abschluss noch nicht bestätigen, bleibt ein weiteres Update gesperrt. Warte weiter oder sichere bei einer Fehlermeldung das Protokoll. Ein sicherer Abbruch ist nur möglich, solange noch keine Firmware an das Mainboard übertragen wurde.
+Kann der Updater den Abschluss noch nicht bestätigen, bleibt ein weiteres Update gesperrt. Warte weiter oder sichere bei einer Fehlermeldung das Diagnosepaket.
+
+### Update hängt?
+
+Unter **Status / Wiederherstellung** erscheint die Gruppe **Update hängt?** nur dann, wenn eine Aktion tatsächlich möglich ist. Es werden nur die gerade freigegebenen Buttons angezeigt, mit einer kurzen Anleitung:
+
+- **Das Mainboard hat den Erfolg gemeldet, das LTE-Modem konnte den Abschluss aber nicht bestätigen:**
+  1. Falls angeboten: Firmwareversion am Display der Wärmepumpe ablesen und über **Zielversion am Display bestätigen** eingeben.
+  2. In der WarmLink-App prüfen, ob die Wärmepumpe online ist. *Online:* dort die angezeigte Firmwareversion prüfen. Steht dort bereits die neue Version, war das Mainboard-Update sehr wahrscheinlich erfolgreich; danach **Update-Status lesen**. Bleibt der Hinweis, Diagnosepaket speichern und melden. *Offline:* **Kommunikation kontrolliert wiederherstellen** klicken.
+  3. Bleibt sie danach offline: **LTE-Modem neu starten**. Danach liest der Updater die Version erneut aus.
+- **Ein früherer Update-Lauf ist übrig** (z. B. nach einem Neustart oder Stromausfall des LTE-Modems): **Lauf nachträglich abschließen** prüft zuerst, ob das Mainboard den Erfolg nachweislich gemeldet hat, und schließt den Lauf nur dann ab. Ist kein Nachweis möglich, Diagnosepaket speichern und melden.
+- **Die Vorprüfung meldet Reste eines früheren Updates** und bittet um einen Neustart des LTE-Modems: **LTE-Modem neu starten** und das Update danach erneut starten.
+
+Die Versionsanzeige in WarmLink ist nur ein Plausibilitätshinweis. Der Updater selbst wertet sie nicht als Nachweis; seine Erfolgskriterien bleiben unverändert.
+
+### Abschluss & Aufräumen
+
+Nach einem erfolgreichen Update (oder gleicher Firmware) sichert der Updater die Protokolle automatisch lokal, bestätigt das Ergebnis und entfernt die gespeicherten Laufdaten vom LTE-Modem. Die Buttons **Abgeschlossenes Ergebnis bestätigen** und **Gespeicherte Updatedaten löschen** erscheinen nur, wenn das nicht automatisch geklappt hat oder ein fehlgeschlagener Lauf aufgeräumt werden soll. **Gespeicherte Updatedaten löschen** ist erst möglich, wenn die Protokolle dieses Laufs lokal gespeichert sind.
 
 ## 7. Protokoll sichern
 
 Der FoxAir Updater führt während Vorprüfung und Firmwareupdate ein sichtbares Protokoll. Zusätzlich werden bei einem Update automatische Controller-/LTE-Protokolle im Firmwareordner unter `Logs` angelegt, soweit der Ordner beschreibbar ist.
 
-Das sichtbare Protokoll kann über **Protokoll speichern…** als Datei gesichert werden.
+Über **Diagnosepaket speichern…** wird immer alles Verfügbare in einer ZIP-Datei gesichert: das sichtbare Programmprotokoll, die Windows-Update-Logs des Tages und, sofern das LTE-Modem per ADB erreichbar ist, die DTU-Protokolle. Ist das LTE-Modem nicht erreichbar, nimmt der Updater stattdessen das zuletzt lokal gesicherte DTU-Protokoll bzw. nur die lokalen Protokolle und weist darauf hin.
 
 Das ist besonders sinnvoll:
 
@@ -120,7 +145,9 @@ Das ist besonders sinnvoll:
 
 Bei Problemen möglichst **die vollständigen Protokolle sichern**, bevor Daten gelöscht oder das Programm beendet werden.
 
-## 8. Erweiterte Optionen
+## 8. Expertenansicht und erweiterte Optionen
+
+Im Normalfall zeigt der Updater nur die vier Seiten **Verbindung**, **Backup**, **Firmwareupdate** und **Status / Wiederherstellung**. Mit der Checkbox **Expertenansicht** unten rechts in der Statusleiste werden zusätzlich **Modem Info / LTE Diagnose**, **Update-Datei / Manifest** und **Erweitert** sowie weitere Expertenfunktionen eingeblendet (u. a. **Lauf verwerfen**, technisches Laufprotokoll, vollständige DTU-Bereinigung, **Protokoll speichern…**). Einstellungen bleiben beim Ausblenden der Expertenansicht unverändert.
 
 Unter **Erweitert** befinden sich Optionen, die im normalen Ablauf normalerweise nicht geändert werden müssen.
 

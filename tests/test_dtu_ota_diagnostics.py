@@ -275,6 +275,46 @@ class DiagnosticBundleTests(unittest.TestCase):
                     self.assertEqual(manifest["run_id"], run_id)
                     self.assertFalse(manifest["privacy"]["ota_info_binary_included"])
 
+    def test_bundle_without_dtu_or_saved_archive_still_saves_local_logs(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            log_dir = root / "Logs"
+            log_dir.mkdir()
+            from datetime import datetime
+            today = datetime.now().strftime("%Y%m%d")
+            (log_dir / f"FoxAir_Update_{today}-101500.log").write_text(
+                "backup failed: device 860147058259753 not found\n", encoding="utf-8"
+            )
+            host_log = root / "current-gui.log"
+            host_log.write_text("manual diagnostic click without adb\n", encoding="utf-8")
+            output = root / "diag.zip"
+
+            result = create_bundle(
+                NoRunFakeAdb(), output, host_log=host_log,
+                host_log_dir=log_dir, app_version="0.6.0"
+            )
+
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["source"], "host-only")
+            self.assertFalse(result["dtu_data_included"])
+            self.assertEqual(result["run_ids"], [])
+            with zipfile.ZipFile(output) as archive:
+                names = set(archive.namelist())
+                self.assertIn("host/foxair-updater.log", names)
+                self.assertIn(f"host/day/FoxAir_Update_{today}-101500.log", names)
+                self.assertFalse(any(name.startswith("dtu-") for name in names))
+                day_log = archive.read(f"host/day/FoxAir_Update_{today}-101500.log").decode()
+                self.assertNotIn("860147058259753", day_log)
+                manifest = json.loads(archive.read("diagnostic_manifest.json"))
+                self.assertEqual(manifest["source"], "host-only")
+                self.assertFalse(manifest["dtu_data_included"])
+
+    def test_explicit_run_id_never_falls_back_to_local_only_bundle(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with self.assertRaises(RuntimeError):
+                create_bundle(NoRunFakeAdb(), root / "diag.zip", run_id="bad id!", host_log_dir=root)
+
 
 if __name__ == "__main__":
     unittest.main()

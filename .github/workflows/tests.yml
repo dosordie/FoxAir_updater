@@ -33,6 +33,8 @@ jobs:
           updater/windows/foxair_updater_maintenance.py
           updater/windows/foxair_updater_runner_product.py
           updater/windows/foxair_updater_release_product.py
+          updater/windows/foxair_updater_release_runtime.py
+          updater/windows/foxair_updater_enduser_view.py
           updater/windows/release_check.py
           updater/common/adb_transport.py
           updater/common/phnix_modem_info.py

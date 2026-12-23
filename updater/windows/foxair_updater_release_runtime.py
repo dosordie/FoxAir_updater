@@ -281,7 +281,11 @@ def main() -> int:
     icon = release.base.root_dir() / "app_icon.ico"
     if icon.is_file():
         app.setWindowIcon(QIcon(str(icon)))
-    window = MainWindow()
+    # v0.6.0: the end-user view (normal/expert view, status bar, connection
+    # steps) is the outermost presentation layer on top of this runtime.
+    from foxair_updater_enduser_view import MainWindow as EnduserMainWindow
+
+    window = EnduserMainWindow()
     window.show()
     return app.exec()
 

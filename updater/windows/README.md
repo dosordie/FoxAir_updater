@@ -144,7 +144,7 @@ Ab dem ersten C5A8 darf ein generischer Host-/Monitoringfehler den autoritativen
 
 ## Status / Wiederaufnahme
 
-Der Button **Status prüfen** liest den persistenten Laufzustand des LTE-Modems. Ein aktiver Lauf wird dadurch nicht neu gestartet. Doppelstart und paralleles Prepare sind bei aktivem Runner-Lock gesperrt.
+Der Button **Update-Status lesen** (Status / Wiederherstellung) liest den persistenten Laufzustand des LTE-Modems. Seit v0.6.0 geschieht das zusätzlich einmal automatisch, sobald ADB verbunden ist (die Statusleiste prüft ADB alle 10 Sekunden). Ein aktiver Lauf wird dadurch nicht neu gestartet. Doppelstart und paralleles Prepare sind bei aktivem Runner-Lock gesperrt.
 
 Bei einem LTE-/Linux-Reboot kann der Runner anhand seines persistenten Zustands zwischen einem Prozessverlust und einem echten Bootwechsel unterscheiden. Ein später fortgesetzter Mainboard-Lauf darf nicht fälschlich als Erfolg eines bereits verlorenen Host-Laufs ausgegeben werden.
 
@@ -152,7 +152,7 @@ Seit v0.5.4 überwacht der Runner zusätzlich die Abschlussphase (15 Minuten nac
 
 ## Wartung
 
-Über **Erweitert** kann im Leerlauf neben dem PHNIX-Kommunikationsdienst auch das gesamte LTE-Modem separat neu gestartet werden (**LTE-Modem neu starten**). ADB und WarmLink können dabei vorübergehend offline sein. Seit v0.5.5 werden Mainboard-Erfolg, LTE-Betrieb und Bereitschaft für das nächste Update unabhängig bewertet. Bei eindeutig nachgewiesenem Mainboard-Erfolg kann der Updater einen manuellen LTE-Modem-Neustart ohne die bisherige 45-Minuten-Wartezeit freigeben. Die Zielversion wird nach Möglichkeit passiv aus dem DTU-Dienst gelesen; die Display-Bestätigung bleibt eine Rückfalloption. Ein unklarer Abschluss bleibt gesichert. Kein automatischer Modem-Neustart; automatischer Detach und experimentelle Debugger-Versionsabfrage bleiben Lab-only.
+Seit v0.6.0 stehen **Zielversion am Display bestätigen**, **Lauf nachträglich abschließen**, **Kommunikation kontrolliert wiederherstellen** und **LTE-Modem neu starten** unter **Status / Wiederherstellung → Update hängt?**. In der normalen Ansicht erscheinen sie nur, wenn der gelesene Status sie freigibt (bzw. bei den Vorprüfungscodes 72 und 140–143 der Neustart); in der Expertenansicht immer. **phnixIot4G neu starten** und **Lauf verwerfen** bleiben in der Expertenansicht unter **Erweitert**. ADB und WarmLink können dabei vorübergehend offline sein. Seit v0.5.5 werden Mainboard-Erfolg, LTE-Betrieb und Bereitschaft für das nächste Update unabhängig bewertet. Bei eindeutig nachgewiesenem Mainboard-Erfolg kann der Updater einen manuellen LTE-Modem-Neustart ohne die bisherige 45-Minuten-Wartezeit freigeben. Die Zielversion wird nach Möglichkeit passiv aus dem DTU-Dienst gelesen; die Display-Bestätigung bleibt eine Rückfalloption. Ein unklarer Abschluss bleibt gesichert. Kein automatischer Modem-Neustart; automatischer Detach und experimentelle Debugger-Versionsabfrage bleiben Lab-only.
 
 Die Expertenfunktionen zum nachträglichen Abschließen und Verwerfen alter Läufe sichern zuerst die Diagnose. Verwerfen bedeutet keinen erfolgreichen Mainboard-Abschluss.
 

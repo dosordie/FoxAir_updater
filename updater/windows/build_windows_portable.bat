@@ -57,12 +57,14 @@ if exist "%OUT%" (
 )
 rem Finaler PyInstaller-Einstieg. Die Runtime-Schicht erweitert den Release-Produkt-Layer:
 rem foxair_updater_release_runtime.py -> foxair_updater_release_product.py -> foxair_updater_runner_product.py
+rem v0.6.0: main() startet darueber die Endanwender-Ansicht foxair_updater_enduser_view.py.
 %PY_CMD% -m PyInstaller ^
   --noconfirm ^
   --clean ^
   --windowed ^
   --name "%APP_NAME%" ^
   --icon "%ICON_FILE%" ^
+  --hidden-import foxair_updater_enduser_view ^
   updater\windows\foxair_updater_release_runtime.py || goto :err
 
 if not exist "%OUT%\%APP_NAME%.exe" (

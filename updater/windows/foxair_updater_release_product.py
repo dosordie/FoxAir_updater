@@ -272,9 +272,10 @@ class MainWindow(product.MainWindow):
     def _save_diagnostic_bundle(self) -> None:
         if self.busy:
             return
-        adb = self._require_adb()
-        if not adb:
-            return
+        # v0.6.0: always save everything that is available. Without adb.exe or
+        # without a connected DTU the core falls back to the newest saved local
+        # DTU archive or to the local logs only; it never needs a dialog here.
+        adb = self._adb_path() or "adb"
         core = self._diagnostics_core_path()
         if not core.is_file():
             QMessageBox.critical(
@@ -577,6 +578,33 @@ class MainWindow(product.MainWindow):
             attempts = len(run_ids) if isinstance(run_ids, list) else 1
             host_logs = parsed.get("host_logs") or []
             host_count = len(host_logs) if isinstance(host_logs, list) else 0
+            run_id = getattr(self, "_runner_run_id", None)
+            if isinstance(run_id, str) and run_id and run_id in (parsed.get("run_ids") or []):
+                saved = getattr(self, "_diagnostic_saved_run_ids", set())
+                saved.add(run_id)
+                self._diagnostic_saved_run_ids = saved
+                self._buttons()
+            if parsed.get("source") == "host-only":
+                QMessageBox.warning(
+                    self,
+                    "Diagnosepaket ohne LTE-Modem-Daten gespeichert",
+                    f"Das Diagnosepaket wurde gespeichert:\n{parsed.get('output', self._diagnostic_output)}"
+                    "\n\nDas LTE-Modem war nicht per ADB erreichbar und auf diesem PC liegt noch kein "
+                    "gesichertes DTU-Protokoll. Enthalten sind deshalb nur das Programmprotokoll und "
+                    f"{host_count} Windows-Update-Log(s) von heute."
+                    "\n\nWenn möglich ADB verbinden und das Diagnosepaket erneut speichern.",
+                )
+                return
+            if parsed.get("source") == "saved-local-dtu-archive":
+                QMessageBox.information(
+                    self,
+                    "Diagnosepaket gespeichert",
+                    f"Das Diagnosepaket wurde gespeichert:\n{parsed.get('output', self._diagnostic_output)}"
+                    "\n\nDas LTE-Modem hatte keinen gespeicherten Lauf oder war nicht erreichbar. Enthalten "
+                    "sind deshalb das zuletzt lokal gesicherte DTU-Protokoll, das Programmprotokoll und "
+                    f"{host_count} Windows-Update-Log(s) dieses Tages.",
+                )
+                return
             QMessageBox.information(
                 self,
                 "Diagnosepaket gespeichert",

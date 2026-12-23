@@ -116,7 +116,7 @@ Vor dem ersten C5A8 kann ein kontrollierter Recovery-/Restorepfad noch zulässig
 
 ## Status nach Verbindungsverlust
 
-Der Button **Status prüfen** liest den auf dem LTE-Modem gespeicherten Runner-Zustand. Der Vorgang wird dabei nicht neu gestartet.
+Der Button **Update-Status lesen** liest den auf dem LTE-Modem gespeicherten Runner-Zustand; seit v0.6.0 geschieht das beim Verbinden auch automatisch. Der Vorgang wird dabei nicht neu gestartet.
 
 Der Runner unterscheidet anhand seines persistenten Zustands und der Boot-ID zwischen einem bloßen Prozess-/Monitoringverlust und einem tatsächlichen LTE-/Linux-Reboot. Ein später wieder aufgenommener Mainboard-Lauf darf deshalb nicht einfach als eigener Erfolg eines zuvor verlorenen Runs ausgegeben werden.
 

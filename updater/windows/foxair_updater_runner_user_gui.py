@@ -482,11 +482,14 @@ class MainWindow(runner.MainWindow):
                     QMessageBox.warning(self, "Vorprüfung gesperrt", message)
                     return
                 if "stale or ambiguous active lock blocks prepare" in error:
+                    # v0.6.0: shows the "Update hängt?" group on the status page.
+                    self._stale_lock_blocked = True
                     message = ("Ein früherer Update-Lauf ist noch nicht eindeutig abgeschlossen. "
                                "Bitte den gespeicherten Update-Status prüfen. "
-                               "Die Sicherheitsdaten bleiben erhalten. In den Experteneinstellungen "
+                               "Die Sicherheitsdaten bleiben erhalten. Unter „Status / Wiederherstellung“ "
                                "kann der Lauf mit „Lauf nachträglich abschließen“ (nur mit "
-                               "Erfolgsnachweis) oder „Lauf verwerfen“ beendet werden.")
+                               "Erfolgsnachweis) beendet werden. „Lauf verwerfen“ steht in der "
+                               "Expertenansicht unter „Erweitert“.")
                     self._flow_title = "Vorprüfung gesperrt"
                     self._set_step("runner-preflight-blocked", "warn", message)
                     self.runner_status_text.setText(message)
