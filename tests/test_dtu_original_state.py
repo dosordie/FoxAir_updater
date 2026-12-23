@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest import mock
 
 from updater.dtu_ota import original_state
+from updater.dtu_ota.build_profiles import V10
 from updater.dtu_ota.package import EXPECTED_SERVICE_SHA256
 
 
@@ -171,7 +172,7 @@ class OriginalStateTests(unittest.TestCase):
             "checks": {"all": True},
         }
         with (
-            mock.patch.object(original_state, "_local_hook_path", return_value=Path("hook")),
+            mock.patch.object(original_state, "_local_hook_path", return_value=Path("hook")) as hook_path,
             mock.patch.object(original_state, "_install_verified_hook") as install,
             mock.patch.object(original_state, "_remove_legacy_artifacts") as cleanup,
             mock.patch.object(original_state, "original_state_snapshot", return_value=good),
@@ -179,11 +180,46 @@ class OriginalStateTests(unittest.TestCase):
             result = original_state.restore_original_state(adb, timeout=0)
 
         self.assertTrue(result["ok"])
+        hook_path.assert_called_once_with("phnix_ota_runtime_hook")
         install.assert_called_once()
         cleanup.assert_called_once()
         joined = "\n".join(adb.commands)
         self.assertIn("restore-original", joined)
         self.assertNotIn("rm -rf '/data/foxair_ota_runner'", joined)
+
+    def test_v10_service_counts_as_original_and_restores_with_its_own_hook(self):
+        adb = FakeAdb()
+        adb.values["sha256sum '/data/phnixIot4G'"] = V10.service_sha256
+        result = original_state.original_state_snapshot(adb)
+        self.assertTrue(result["checks"]["service_original"])
+        self.assertEqual(result["service_build"], "V1.0")
+        good = {"original_ok": True, "checks": {"all": True}}
+        with (
+            mock.patch.object(original_state, "_install_verified_hook") as install,
+            mock.patch.object(original_state, "_remove_legacy_artifacts"),
+            mock.patch.object(original_state, "original_state_snapshot", return_value=good),
+        ):
+            restored = original_state.restore_original_state(adb, timeout=0)
+        self.assertEqual(restored["service_build"], "V1.0")
+        self.assertEqual(install.call_args.args[1].name, "phnix_ota_runtime_hook_v10")
+
+    def test_unknown_service_is_not_original_and_restore_is_refused(self):
+        adb = FakeAdb()
+        adb.values["sha256sum '/data/phnixIot4G'"] = "ab" * 32
+        result = original_state.original_state_snapshot(adb)
+        self.assertFalse(result["checks"]["service_original"])
+        self.assertIsNone(result["service_build"])
+        with mock.patch.object(original_state, "_install_verified_hook") as install:
+            with self.assertRaises(original_state.OriginalStateError):
+                original_state.restore_original_state(adb, timeout=0)
+        install.assert_not_called()
+        self.assertFalse(any("restore-original" in c for c in adb.commands))
+
+    def test_v12_physical_check_is_unchanged(self):
+        adb = FakeAdb()
+        result = original_state.original_state_snapshot(adb)
+        self.assertEqual(result["service_build"], "V1.2")
+        self.assertTrue(result["checks"]["service_original"])
 
     def test_runtime_hook_restore_still_kills_injected_service_before_release(self):
         hook = Path("updater/dtu_ota/payload/phnix_ota_runtime_hook").read_text(

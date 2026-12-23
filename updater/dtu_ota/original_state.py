@@ -26,7 +26,8 @@ for candidate in (Path(__file__).resolve().parents[2], Path.cwd()):
         break
 
 from updater.common.adb_transport import AdbClient, TransportError
-from updater.dtu_ota.package import EXPECTED_SERVICE_SHA256
+from updater.dtu_ota.build_profiles import KNOWN_BUILDS, DtuBuildProfile
+from updater.dtu_ota.package import EXPECTED_SERVICE_SHA256  # noqa: F401 - kept for callers
 
 REMOTE_SERVICE = "/data/phnixIot4G"
 REMOTE_HELPER = "/data/phnix_ota_runtime_hook"
@@ -198,7 +199,7 @@ def original_state_snapshot(adb: AdbClient) -> dict[str, Any]:
     checks = {
         "single_service": len(pids) == 1,
         "service_path": service_path == (LAB_SERVICE_MARKER if lab_service else REMOTE_SERVICE),
-        "service_original": service_sha256 == EXPECTED_SERVICE_SHA256,
+        "service_original": _known_build(service_sha256) is not None,
         "service_untraced": tracer == "0",
         "service_not_stopped": "T (stopped)" not in service_state,
         "no_debugger": not bool(debugger_pids),
@@ -222,6 +223,8 @@ def original_state_snapshot(adb: AdbClient) -> dict[str, Any]:
         "lab_emulated_service": lab_service,
         "service_path": service_path or None,
         "service_sha256": service_sha256 or None,
+        "service_build": (_known_build(service_sha256).software_version
+                          if _known_build(service_sha256) else None),
         "service_state": service_state,
         "watchdog_pids": watchdogs,
         "mqtt_connection": mqtt_lines,
@@ -237,8 +240,16 @@ def original_state_snapshot(adb: AdbClient) -> dict[str, Any]:
     }
 
 
-def _local_hook_path() -> Path:
-    path = Path(__file__).resolve().parent / "payload" / "phnix_ota_runtime_hook"
+def _known_build(sha256: str) -> DtuBuildProfile | None:
+    """Exact SHA256 match against the pinned V1.0/V1.2 service builds only."""
+    digest = (sha256 or "").strip().lower()
+    return next((p for p in KNOWN_BUILDS if p.service_sha256 == digest and p.hook_filename), None)
+
+
+def _local_hook_path(hook_filename: str = "phnix_ota_runtime_hook") -> Path:
+    if hook_filename not in {p.hook_filename for p in KNOWN_BUILDS if p.hook_filename}:
+        raise OriginalStateError(f"Unbekannter Runtime-Hook: {hook_filename}")
+    path = Path(__file__).resolve().parent / "payload" / hook_filename
     if not path.is_file():
         raise OriginalStateError(f"Runtime-Hook fehlt: {path}")
     raw = path.read_bytes()
@@ -378,7 +389,18 @@ def restore_original_state(
     if not before["safe"]:
         raise OriginalStateError(" ".join(before["blockers"]))
 
-    local_hook = _local_hook_path()
+    # The hook must match the exact service build: V1.0 and V1.2 have
+    # separate, version-specific hooks (V1.2 also restores the statistics
+    # file, which V1.0 does not have). An unknown build is refused.
+    build = _known_build(
+        adb.shell(f"sha256sum '{REMOTE_SERVICE}' 2>/dev/null | awk '{{print $1}}'")
+    )
+    if build is None:
+        raise OriginalStateError(
+            "Der LTE-Dienst ist keine bekannte Originalversion (V1.0/V1.2); "
+            "Wiederherstellung wird nicht ausgeführt."
+        )
+    local_hook = _local_hook_path(build.hook_filename)
     _install_verified_hook(adb, local_hook)
 
     adb.shell(
@@ -401,6 +423,7 @@ def restore_original_state(
     return {
         "ok": True,
         "restored": True,
+        "service_build": build.software_version,
         "before": before,
         "after": latest,
         "original_ok": True,
