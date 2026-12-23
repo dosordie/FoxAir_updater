@@ -22,7 +22,7 @@ import threading
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QIcon
+from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -49,6 +49,9 @@ from updater.common.ota_completion_display import (
 ADB_POLL_INTERVAL_MS = 10_000
 ADB_POLL_TIMEOUT_SECONDS = 8
 EXPERT_SETTING = "expert_view"
+GEOMETRY_SETTING = "window_geometry"
+# Space around a page: banner, tab bar, protocol, status bar and margins.
+WINDOW_CHROME_HEIGHT = 330
 # Readiness preflight codes whose user text asks for an LTE modem restart.
 REBOOT_HINT_CODES = frozenset({72, 140, 141, 142, 143})
 EXPERT_TABS = frozenset({"Modem Info / LTE Diagnose", "Update-Datei / Manifest", "Erweitert"})
@@ -131,6 +134,7 @@ class MainWindow(runtime.MainWindow):
         self._build_enduser_view()
         self._enduser_ready = True
         self._apply_view()
+        self._fit_to_screen()
 
         self._adb_poll_timer = QTimer(self)
         self._adb_poll_timer.setInterval(ADB_POLL_INTERVAL_MS)
@@ -435,6 +439,43 @@ class MainWindow(runtime.MainWindow):
             self.tabs.insertTab(index, scroll, text)
             self.tabs.setTabVisible(index, visible)
         self.tabs.setCurrentIndex(current)
+
+    # ---------------------------------------------------------- window size
+    def _fit_to_screen(self) -> None:
+        """Open large enough for the start page, but never larger than the screen.
+
+        A size the user chose earlier is restored if it still fits the
+        available screen area (task bar excluded).
+        """
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        if screen is None:
+            return
+        available = screen.availableGeometry()
+        max_width = int(available.width() * 0.95)
+        max_height = int(available.height() * 0.95)
+
+        saved = self.settings.value(GEOMETRY_SETTING)
+        if saved is not None and self.restoreGeometry(saved):
+            frame = self.frameGeometry()
+            if (frame.width() <= available.width() and frame.height() <= available.height()
+                    and available.intersects(frame)):
+                return
+
+        page = self.tabs.widget(0)
+        content = page.widget() if isinstance(page, QScrollArea) else page
+        hint = content.sizeHint() if content is not None else self.sizeHint()
+        width = min(max(1100, hint.width() + 60), max_width)
+        height = min(max(780, hint.height() + WINDOW_CHROME_HEIGHT), max_height)
+        self.resize(width, height)
+        self.move(
+            available.x() + (available.width() - width) // 2,
+            available.y() + max(0, (available.height() - height) // 2),
+        )
+
+    def closeEvent(self, event):
+        self.settings.setValue(GEOMETRY_SETTING, self.saveGeometry())
+        self.settings.sync()
+        super().closeEvent(event)
 
     # ------------------------------------------------------------- expert view
     def _set_expert_view(self, enabled: bool) -> None:
