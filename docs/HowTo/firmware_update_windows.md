@@ -53,7 +53,7 @@ FoxAir Updater starten. Die Startseite **Verbindung** führt in drei Schritten z
 2. **ADB-Programm (adb.exe):** Meist wird `adb.exe` automatisch gefunden; das wird dann angezeigt. Sonst die Android Platform Tools herunterladen und `adb.exe` auswählen.
 3. **Verbindung prüfen:** Der Updater prüft die ADB-Verbindung alle 10 Sekunden selbst. Grün mit **LTE-Modem verbunden** bedeutet, dass das Modem im Status `device` erkannt wird. Mit **ADB prüfen** bzw. **ADB neu verbinden** lässt sich das jederzeit von Hand auslösen.
 
-Steht die Verbindung, klappen Schritt 1 und 2 zu einer Zeile zusammen; über **Ändern…** lassen sie sich wieder öffnen. Die Statusleiste unten im Fenster zeigt jederzeit ADB-Verbindung, DTU-Version und den Zustand des Update-Laufs.
+Steht die Verbindung, klappen Schritt 1 und 2 zu einer Zeile zusammen; über **Ändern…** lassen sie sich wieder öffnen. Die Statusleiste unten im Fenster zeigt jederzeit ADB-Verbindung, DTU-Version und den Zustand des Updates.
 
 Beim Verbinden liest der Updater den gespeicherten Update-Status des LTE-Modems einmal automatisch (nur lesend). So werden auch frühere, nicht abgeschlossene Updates erkannt, egal an welchem PC sie gestartet wurden.
 

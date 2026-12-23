@@ -138,7 +138,7 @@ Seit v0.5.4 werden Firmwareübertragung, Mainboard-Erfolg und Abschluss des LTE-
 |---|---|
 | <img src="docs/DTU_1_connect.png" width="520" alt="FoxAir Updater Verbindung"> | <img src="docs/DTU_2_Backup.png" width="520" alt="FoxAir Updater Backup"> |
 
-| Firmwareupdate | Modem Info / LTE Diagnose |
+| Firmwareupdate | Modem Info / LTE Diagnose (Expertenansicht) |
 |---|---|
 | <img src="docs/DTU_3_update.png" width="520" alt="FoxAir Updater Firmwareupdate"> | <img src="docs/DTU_4_info.png" width="520" alt="FoxAir Updater Modem Info"> |
 

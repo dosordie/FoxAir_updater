@@ -872,7 +872,7 @@ class MainWindow(runtime.MainWindow):
             run_text = "abgeschlossen"
         else:
             run_text = "keiner"
-        self.status_run_label.setText(f"Update-Lauf: {run_text}")
+        self.status_run_label.setText(f"Update: {run_text}")
 
 
 def main() -> int:
