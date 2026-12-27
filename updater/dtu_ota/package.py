@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from updater.common.firmware_manifest import FirmwareManifest
-from .build_profiles import lookup_build, DtuBuildIdentificationError
+from .build_profiles import V12, lookup_build, DtuBuildIdentificationError
+from .offline import OfflinePayloadError, offline_hook_bytes, offline_supervisor_bytes
 
 
 PACKAGE_SCHEMA = "foxair-dtu-ota-package-v1"
@@ -18,6 +19,11 @@ RUNNER_VERSION = "1"
 EXPECTED_SERVICE_SHA256 = "7C573431F0A67620D473419644A83A4F4DC04B8A91BDE5923C74A63BA1EAEDB7"
 EXPECTED_SERVICE_BUILD_ID = "af4dcae12639bedce833ee5efa5da009777b6319"
 RUN_ID_RE = re.compile(r"[A-Za-z0-9._-]{1,96}")
+
+
+OFFLINE_V12_ONLY = (
+    "Der Offline-Modus unterstützt nur LTE-Modems mit DTU-Version V1.2. Es wurde nichts gestartet."
+)
 
 
 class PackageError(ValueError):
@@ -64,6 +70,17 @@ def shell_payload_bytes(path: Path) -> bytes:
     return _patch_supervisor_terminal_race(path, payload)
 
 
+def payload_pair_bytes(hook: Path, supervisor: Path, *, offline_mode: bool = False) -> tuple[bytes, bytes]:
+    """Return the exact (hook, supervisor) bytes that a package contains."""
+    hook_bytes, supervisor_bytes = shell_payload_bytes(hook), shell_payload_bytes(supervisor)
+    if not offline_mode:
+        return hook_bytes, supervisor_bytes
+    try:
+        return offline_hook_bytes(hook_bytes), offline_supervisor_bytes(supervisor_bytes)
+    except OfflinePayloadError as error:
+        raise PackageError(str(error)) from error
+
+
 def ota_command_bytes(manifest: FirmwareManifest) -> bytes:
     value = {
         "cmd": "CMD_OTA", "code": "0033", "param": {
@@ -94,6 +111,7 @@ class DtuOtaPackage:
         mode: str = "full",
         restart_service_before_update: bool = False,
         isolate_mqtt: bool = False,
+        offline_mode: bool = False,
         expected_service_sha256: str = EXPECTED_SERVICE_SHA256,
         expected_service_build_id: str = EXPECTED_SERVICE_BUILD_ID,
     ) -> "DtuOtaPackage":
@@ -107,6 +125,9 @@ class DtuOtaPackage:
             if (hook.name != "phnix_ota_runtime_hook_v10"
                     or supervisor.name != "dtu_ota_supervisor_v10.sh"):
                 raise PackageError("V1.0 requires its dedicated hook and supervisor payload")
+        if offline_mode and expected_service_sha256.lower() != V12.service_sha256:
+            raise PackageError(OFFLINE_V12_ONLY)
+        hook_bytes, supervisor_bytes = payload_pair_bytes(hook, supervisor, offline_mode=offline_mode)
         value: dict[str, Any] = {
             "schema": PACKAGE_SCHEMA,
             "run_id": run_id,
@@ -121,11 +142,11 @@ class DtuOtaPackage:
             "target_ssid": manifest.target_ssid,
             "hook_file": "runtime_hook",
             "hook_version": f"phnix-runtime-{expected_service_build_id[:12]}",
-            "hook_sha256": hashlib.sha256(shell_payload_bytes(hook)).hexdigest().upper(),
+            "hook_sha256": hashlib.sha256(hook_bytes).hexdigest().upper(),
             "command_sha256": hashlib.sha256(ota_command_bytes(manifest)).hexdigest().upper(),
             "runner_file": "dtu_ota_supervisor.sh",
             "runner_version": RUNNER_VERSION,
-            "runner_sha256": hashlib.sha256(shell_payload_bytes(supervisor)).hexdigest().upper(),
+            "runner_sha256": hashlib.sha256(supervisor_bytes).hexdigest().upper(),
             "expected_service_sha256": expected_service_sha256.upper(),
             "expected_service_build_id": expected_service_build_id.lower(),
             "mode": mode,
@@ -134,6 +155,9 @@ class DtuOtaPackage:
             "minimum_free_margin_bytes": 1048576,
             "publish_allowlist": "0023,0053,0083",
         }
+        # Present only in offline packages: regular packages stay unchanged.
+        if offline_mode:
+            value["offline_mode"] = True
         package = cls(value)
         package.validate()
         return package
@@ -186,6 +210,11 @@ class DtuOtaPackage:
         for field in ("restart_service_before_update", "isolate_mqtt"):
             if not isinstance(value[field], bool):
                 raise PackageError(f"{field} must be boolean")
+        if "offline_mode" in value:
+            if value["offline_mode"] is not True:
+                raise PackageError("offline_mode must be true or absent")
+            if service_profile != V12:
+                raise PackageError(OFFLINE_V12_ONLY)
 
     def canonical_bytes(self) -> bytes:
         self.validate()

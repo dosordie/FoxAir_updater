@@ -201,7 +201,7 @@ def display_confirmation_allowed(status):
     return True
 
 
-# v0.5.5 DTU readiness preflight (supervisor load_package codes 140-147).
+# v0.5.5 DTU readiness preflight (supervisor load_package codes 140-147, offline mode 148).
 READINESS_FAILURES = {
     72: "Auf dem LTE-Modem läuft noch ein früheres Update (Debugger oder Hook aktiv). "
         "Bitte das LTE-Modem neu starten und das Update danach erneut starten.",
@@ -216,6 +216,9 @@ READINESS_FAILURES = {
     146: "Auf dem LTE-Modem liegt ein unterbrochener Übertragungsstand, den der Dienst selbst fortsetzen "
          "könnte. Das Update wurde nicht gestartet; bitte ein Diagnosepaket senden.",
     147: "Der LTE-Dienst konnte nicht eindeutig identifiziert werden. Bitte erneut versuchen.",
+    148: "Offline-Modus: Das LTE-Modem hat die Wärmepumpe noch nicht erkannt. Bitte prüfen, ob die "
+         "Wärmepumpe eingeschaltet und das LTE-Modem richtig angeschlossen ist, und nach einigen "
+         "Minuten erneut versuchen.",
 }
 
 

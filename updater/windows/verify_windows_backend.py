@@ -43,6 +43,8 @@ def verify(root: Path, out: Path) -> None:
         (root / "tools/phnix_traffic/foxair_traffic_trace", out / "backend/tools/phnix_traffic/foxair_traffic_trace"),
         (root / "updater/dtu_ota/payload/dtu_ota_supervisor.sh", out / "backend/updater/dtu_ota/payload/dtu_ota_supervisor.sh"),
         (root / "updater/dtu_ota/payload/dtu_ota_supervisor_v10.sh", out / "backend/updater/dtu_ota/payload/dtu_ota_supervisor_v10.sh"),
+        (root / "updater/dtu_ota/payload/dtu_offline_supervisor_part.sh", out / "backend/updater/dtu_ota/payload/dtu_offline_supervisor_part.sh"),
+        (root / "updater/dtu_ota/payload/dtu_offline_hook_part.sh", out / "backend/updater/dtu_ota/payload/dtu_offline_hook_part.sh"),
     ]
     pairs.extend(
         (path, out / "backend/updater/dtu_ota" / path.name)

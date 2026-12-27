@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -234,6 +235,28 @@ class EnduserViewQtTests(unittest.TestCase):
         w._runner_active = False
         w._buttons()
         self.assertTrue(w.backup_button.isEnabled())
+
+    def test_offline_mode_needs_confirmation_and_is_never_persisted(self):
+        w = self.window
+        box = self.view.QMessageBox
+        self.assertFalse(w.offline_mode.isChecked())
+        with mock.patch.object(box, "warning", return_value=box.No):
+            w.offline_mode.setChecked(True)
+        self.assertFalse(w.offline_mode.isChecked())
+        self.assertTrue(w.offline_note.isHidden())
+        with mock.patch.object(box, "warning", return_value=box.Yes) as asked:
+            w.offline_mode.setChecked(True)
+        asked.assert_called_once()
+        self.assertFalse(w.offline_note.isHidden())
+        # The hint stays on the update page when the expert view is switched off.
+        w.expert_checkbox.setChecked(False)
+        self.assertFalse(w.offline_note.isHidden())
+        restarted = self.view.MainWindow()
+        restarted._adb_poll_timer.stop()
+        self.assertFalse(restarted.offline_mode.isChecked())
+        restarted.close()
+        w.offline_mode.setChecked(False)
+        self.assertTrue(w.offline_note.isHidden())
 
 
 if __name__ == "__main__":

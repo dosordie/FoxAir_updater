@@ -439,6 +439,7 @@ class MainWindow(user_gui.MainWindow):
             ),
             "post-restart-preflight": "LTE-Dienst wird nach dem Neustart erneut geprüft",
             "recovery-service-restart": "Update-Dienst ist ausgefallen und wird automatisch neu gestartet",
+            "offline-service-restart": "Firmwareupdate bestätigt – LTE-Dienst wird noch neu gestartet",
             "recovery-hook-attach": "Update-Überwachung wird wieder mit dem LTE-Dienst verbunden",
             "recovery-wait-mainboard": "Warte auf das Mainboard – Wiederaufnahme kann rund 15 Minuten dauern",
             "recovery-resumed": "Firmwareübertragung wurde automatisch fortgesetzt",
@@ -480,6 +481,10 @@ class MainWindow(user_gui.MainWindow):
             ),
             "service-ready": (
                 "Der LTE-Kommunikationsdienst ist vollständig bereit. Das Firmwareupdate kann fortgesetzt werden."
+            ),
+            "offline-service-restart": (
+                "Das Mainboard hat das Firmwareupdate bestätigt. Zum Beenden des Offline-Modus wird "
+                "der LTE-Kommunikationsdienst noch einmal neu gestartet."
             ),
             "post-restart-preflight": (
                 "Nach dem Neustart des LTE-Dienstes werden die Update-Voraussetzungen erneut geprüft."

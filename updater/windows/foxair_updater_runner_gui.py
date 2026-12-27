@@ -162,7 +162,10 @@ class MainWindow(legacy.MainWindow):
         args = ["prepare", "--manifest", str(manifest), "--mode", mode]
         if hasattr(self, "restart_before_update") and self.restart_before_update.isChecked():
             args.append("--restart-service-before-update")
-        if self.isolate_mqtt.isChecked():
+        if hasattr(self, "offline_mode") and self.offline_mode.isChecked():
+            # Without mobile service there is nothing to isolate.
+            args.append("--offline-mode")
+        elif self.isolate_mqtt.isChecked():
             args.append("--isolate-mqtt")
         self._run_runner("runner-prepare", *args)
 

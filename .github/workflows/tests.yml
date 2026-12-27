@@ -61,6 +61,8 @@ jobs:
       - run: sh -n updater/dtu_ota/payload/dtu_ota_supervisor.sh
       - run: sh -n updater/dtu_ota/payload/phnix_ota_runtime_hook_v10
       - run: sh -n updater/dtu_ota/payload/dtu_ota_supervisor_v10.sh
+      - run: sh -n updater/dtu_ota/payload/dtu_offline_hook_part.sh
+      - run: sh -n updater/dtu_ota/payload/dtu_offline_supervisor_part.sh
       - run: bash -n foxair-updater
       - run: bash -n updater/linux/install.sh
       - run: bash -n updater/linux/remote_access.sh
