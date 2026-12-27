@@ -154,6 +154,8 @@ jobs:
           sh -n updater/dtu_ota/payload/dtu_ota_supervisor.sh
           sh -n updater/dtu_ota/payload/phnix_ota_runtime_hook_v10
           sh -n updater/dtu_ota/payload/dtu_ota_supervisor_v10.sh
+          sh -n updater/dtu_ota/payload/dtu_offline_hook_part.sh
+          sh -n updater/dtu_ota/payload/dtu_offline_supervisor_part.sh
 
       - name: Build portable package
         shell: cmd
@@ -211,6 +213,11 @@ jobs:
           foreach ($name in @('phnix_ota_runtime_hook_v10', 'dtu_ota_supervisor_v10.sh')) {
             if (-not (Test-Path (Join-Path $portableCheck "backend/updater/dtu_ota/payload/$name"))) {
               throw "Portable ZIP missing V1.0-specific OTA payload: $name"
+            }
+          }
+          foreach ($name in @('dtu_offline_hook_part.sh', 'dtu_offline_supervisor_part.sh')) {
+            if (-not (Test-Path (Join-Path $portableCheck "backend/updater/dtu_ota/payload/$name"))) {
+              throw "Portable ZIP missing offline OTA payload part: $name"
             }
           }
           if (Test-Path (Join-Path $portableCheck 'backend/tools/dtu_ota_runner')) {

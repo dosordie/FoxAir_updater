@@ -40,6 +40,10 @@ def build_parser() -> argparse.ArgumentParser:
     prepare.add_argument("--mode", choices=("full", "same-version"), default="full")
     prepare.add_argument("--restart-service-before-update", action="store_true")
     prepare.add_argument("--isolate-mqtt", action="store_true")
+    prepare.add_argument(
+        "--offline-mode", action="store_true",
+        help="experimentell, nur DTU V1.2: Update ohne Mobilfunk/Cloud; die SIM muss lesbar sein",
+    )
 
     start = commands.add_parser("start", help="start a prepared run detached on the DTU")
     start.add_argument("--run-id", required=True)
@@ -83,7 +87,7 @@ def main() -> int:
             value = client.prepare(
                 manifest_path=args.manifest, firmware_path=args.firmware, run_id=args.run_id,
                 mode=args.mode, restart_service_before_update=args.restart_service_before_update,
-                isolate_mqtt=args.isolate_mqtt,
+                isolate_mqtt=args.isolate_mqtt, offline_mode=args.offline_mode,
             )
         elif args.command == "start":
             value = client.start(args.run_id)
@@ -118,6 +122,8 @@ def main() -> int:
         failure = {"ok": False, "error": str(error)}
         # An unsupported DTU build must be recognizable in the GUI even when
         # the preparation failed before any payload upload.
+        if getattr(error, "dtu_connection", ""):
+            failure["dtu_connection"] = error.dtu_connection
         if args.command in {"prepare", "dry-run"} and (
             "phnixIot4G-Build" in str(error)
             or "DTU-Service-SHA256" in str(error)

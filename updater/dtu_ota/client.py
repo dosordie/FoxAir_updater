@@ -12,7 +12,10 @@ from updater.common.dtu_reboot import RESERVATION_PROBE
 from updater.common.adb_transport import AdbClient, TransportError
 from updater.common.firmware_manifest import FirmwareManifest
 
-from .package import DtuOtaPackage, RUN_ID_RE, ota_command_bytes, shell_payload_bytes
+from .package import (
+    DtuOtaPackage, OFFLINE_V12_ONLY, RUN_ID_RE, ota_command_bytes, payload_pair_bytes,
+)
+from .connectivity import dtu_connection
 from .build_profiles import identify_adb, describe_build, V12, DtuBuildIdentificationError
 
 
@@ -95,6 +98,7 @@ class DtuOtaClient:
         mode: str = "full",
         restart_service_before_update: bool = False,
         isolate_mqtt: bool = False,
+        offline_mode: bool = False,
     ) -> dict[str, Any]:
         active = self.active_run_id()
         if active is not None:
@@ -112,6 +116,8 @@ class DtuOtaClient:
             raise RunnerClientError(str(error)) from error
         if not profile.ota_enabled:
             raise RunnerClientError(describe_build(profile)["reason"])
+        if offline_mode and profile != V12:
+            raise RunnerClientError(OFFLINE_V12_ONLY)
         payload_sources = self.source_root / "updater/dtu_ota/payload"
         hook = self.hook if profile == V12 else payload_sources / profile.hook_filename
         supervisor = (
@@ -126,17 +132,21 @@ class DtuOtaClient:
             supervisor=supervisor, mode=mode,
             restart_service_before_update=restart_service_before_update,
             isolate_mqtt=isolate_mqtt,
+            offline_mode=offline_mode,
             expected_service_sha256=profile.service_sha256,
             expected_service_build_id=profile.elf_build_id,
         )
+        hook_bytes, supervisor_bytes = payload_pair_bytes(hook, supervisor, offline_mode=offline_mode)
+        # Hint for the user only; read before the run touches the service.
+        connection = "" if offline_mode else dtu_connection(self.adb, profile)
         run_dir = self._run_dir(run_id)
         payload = f"{run_dir}/payload"
         self.adb.shell(f"mkdir -p '{payload}' '{run_dir}/state'")
         with tempfile.TemporaryDirectory() as temp:
             supervisor_path = Path(temp) / "dtu_ota_supervisor.sh"
-            supervisor_path.write_bytes(shell_payload_bytes(supervisor))
+            supervisor_path.write_bytes(supervisor_bytes)
             hook_path = Path(temp) / "runtime_hook"
-            hook_path.write_bytes(shell_payload_bytes(hook))
+            hook_path.write_bytes(hook_bytes)
             package_path = Path(temp) / "package.json"
             package_path.write_bytes(package.canonical_bytes())
             command_path = Path(temp) / "ota-command.json"
@@ -168,11 +178,15 @@ class DtuOtaClient:
                 raise error
             reason = rejected.get("reason") or rejected.get("phase") or "preflight_failed"
             detail = rejected.get("detail") or str(error)
-            raise RunnerClientError(f"DTU preflight rejected ({reason}): {detail}") from error
+            failure = RunnerClientError(f"DTU preflight rejected ({reason}): {detail}")
+            failure.dtu_connection = connection
+            raise failure from error
         result = self.status(run_id, reconcile=False)
         # Human-readable identity accompanies the successful preflight result.
         # The on-device supervisor still validates the independently pinned SHA256.
         result["dtu_identity"] = describe_build(profile)
+        if connection:
+            result["dtu_connection"] = connection
         return result
 
     def start(self, run_id: str) -> dict[str, Any]:

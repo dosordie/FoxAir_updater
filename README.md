@@ -247,6 +247,7 @@ Für Endanwender unter Windows ist die grafische Anwendung normalerweise deutlic
 
 - **[Firmwareupdate unter Windows](docs/HowTo/firmware_update_windows.md)**
 - **[Endanwender-Anleitung](docs/HowTo/PHNIX_UPDATER_ENDANWENDER.md)**
+- **[Offline-Modus (experimentell, nur DTU V1.2)](docs/OFFLINE_MODUS.md)**
 - **[LTE-Modul / Firmware-Backup](docs/HowTo/firmware_backup_lte.md)**
 - **[Technische Reverse-Engineering-Dokumentation](docs/reverse_engineering/)**
 

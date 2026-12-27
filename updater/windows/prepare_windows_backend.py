@@ -36,7 +36,10 @@ def prepare_backend(root: Path, out: Path) -> None:
         copy_file(source, backend / "updater/dtu_ota" / source.name)
     payload = root / "updater/dtu_ota/payload"
     packaged_payload = backend / "updater/dtu_ota/payload"
-    for name in ("dtu_ota_supervisor.sh", "dtu_ota_supervisor_v10.sh"):
+    for name in (
+        "dtu_ota_supervisor.sh", "dtu_ota_supervisor_v10.sh",
+        "dtu_offline_supervisor_part.sh", "dtu_offline_hook_part.sh",
+    ):
         copy_file(payload / name, packaged_payload / name)
     for name in ("phnix_ota_runtime_hook", "phnix_ota_runtime_hook_v10"):
         prepare_runtime_hook(payload / name, packaged_payload / name)
