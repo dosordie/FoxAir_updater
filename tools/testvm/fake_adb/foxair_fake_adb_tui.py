@@ -29,6 +29,10 @@ SCENARIOS = (
     ("restart-at-50-resume", "Neustart bei 50 Prozent / Resume"),
     ("resume-fast", "Resume - 40 + 40 Sekunden"),
     ("resume-original", "Resume - originale Wartezeit"),
+    ("offline-no-network", "Offline - kein Mobilfunknetz"),
+    ("offline-no-data", "Offline - eingebucht, kein Datendienst (abgelaufene SIM)"),
+    ("offline-no-network-real-timing", "Offline - kein Netz, reales V3.4-Timing"),
+    ("offline-restart-at-50-resume", "Offline - kein Netz, Neustart bei 50 Prozent"),
 )
 
 

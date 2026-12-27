@@ -309,6 +309,20 @@ def _stop_runner() -> None:
         _end_intentional_stop(already_suppressed)
 
 
+# DTU without mobile service: scenario -> LTE_SERVICE of run_scenario_lab.sh.
+OFFLINE_SCENARIOS = {
+    "offline-no-network": "no-network",
+    "offline-no-network-real-timing": "no-network",
+    "offline-restart-at-50-resume": "no-network",
+    "offline-no-data": "no-data",
+}
+RESTART_AT_50_SCENARIOS = ("restart-at-50-resume", "offline-restart-at-50-resume")
+
+
+def offline_scenario_active() -> bool:
+    return scenario_state().get("scenario", "success") in OFFLINE_SCENARIOS
+
+
 def _scenario_to_lab_env(kind: str, value: str) -> tuple[dict[str, str], str] | None:
     """Translate public test names to run_scenario_lab.sh's real knobs.
 
@@ -349,14 +363,19 @@ def _scenario_to_lab_env(kind: str, value: str) -> tuple[dict[str, str], str] | 
             "same-version": "c350-status0",
             "stall-c350": "no-c350-status",
             "stall-c5a8": "no-block-ack",
+            **dict.fromkeys(OFFLINE_SCENARIOS, "success"),
         }
         fault = faults.get(value)
         if fault is None:
             return None
         env["FAULT_SCENARIO"] = fault
-        if value == "success-real-timing":
+        if value in OFFLINE_SCENARIOS:
+            # MQTT_TLS_STUB stays set: it only prepares the lab binary here.
+            env["LTE_SERVICE"] = OFFLINE_SCENARIOS[value]
+            env["CREDENTIAL_STUB"] = "0"
+        if value in {"success-real-timing", "offline-no-network-real-timing"}:
             env["OTA_TIMING_PROFILE"] = "real-v34"
-        if value in {"restart-at-50-resume", "resume-original", "resume-fast"}:
+        if value in {*RESTART_AT_50_SCENARIOS, "resume-original", "resume-fast"}:
             env["BOARD_RESUME_STATE"] = str(
                 lab_root() / "rootfs/data/foxair_board_ota_resume.json"
             )
@@ -453,7 +472,8 @@ def _start_runner_impl(
         # MQTT before the production supervisor performs its new pre-hook
         # readiness check. Expose an established localhost MQTT session only
         # in the isolated QEMU network namespace used by that VM-side check.
-        extra_env["HOST_MQTT_READY_BRIDGE"] = "1"
+        if value not in OFFLINE_SCENARIOS:
+            extra_env["HOST_MQTT_READY_BRIDGE"] = "1"
     runner = lab_root() / "tools/run_scenario_lab.sh"
     if not runner.is_file() or not os.access(runner, os.X_OK):
         return False, f"Work-Lab Runner fehlt oder ist nicht ausführbar: {runner}"
@@ -882,6 +902,23 @@ _LAB_READINESS_TUPLES = {
 }
 
 
+# Idle tuple of a V1.2 service without mobile service, as observed with the
+# original ELF: run step 5, DTU state 1 and the ProductKey read from the board.
+# Without this the updater's checks would see a service that never ran.
+_LAB_OFFLINE_READINESS_TUPLES = {
+    "7c573431f0a67620d473419644a83a4f4dc04b8a91bde5923c74a63ba1eaedb7":
+        ((624899, b"\x05"), (624900, b"\x01"), (625300, b"\x0c"), (602332, b"\0\0\0\0"),
+         (609976, b"a5cVutQfC8x\0")),
+}
+
+
+def lab_readiness_fields(digest: str) -> tuple[tuple[int, bytes], ...] | None:
+    """Idle fields for this service build in the selected scenario."""
+    if offline_scenario_active():
+        return _LAB_OFFLINE_READINESS_TUPLES.get(digest)
+    return _LAB_READINESS_TUPLES.get(digest)
+
+
 def seed_uninitialized_readiness(pid: int) -> bool:
     """LAB ONLY: give a QEMU service that still waits at its GDB stub the idle tuple.
 
@@ -889,12 +926,12 @@ def seed_uninitialized_readiness(pid: int) -> bool:
     at the remote-GDB entry point until the runtime hook attaches, so these
     globals stay zero and the production readiness checks (v0.5.5 preflight
     code 144, service-ready-wait after a controlled restart) could never pass.
-    Only a process whose four readiness fields are all still zero (never
+    Only a process whose readiness fields are all still zero (never
     initialised) is touched; a running service is left alone.  OTA_INFO is
     never written.
     """
     digest = hashlib.sha256(root_path("/data/phnixIot4G").read_bytes()).hexdigest()
-    fields = _LAB_READINESS_TUPLES.get(digest)
+    fields = lab_readiness_fields(digest)
     if fields is None:
         return False
     fd = os.open(f"/proc/{pid}/mem", os.O_RDWR)
@@ -1166,7 +1203,7 @@ def _resume_restart_ready(kind: str, value: str, state: dict[str, str]) -> bool:
     active image, selecting the same scenario means "restart the LTE/QEMU
     process now" and must not erase either side of the resume contract.
     """
-    if kind != "scenario" or value != "restart-at-50-resume":
+    if kind != "scenario" or value not in RESTART_AT_50_SCENARIOS:
         return False
     if state.get("scenario") != value:
         return False

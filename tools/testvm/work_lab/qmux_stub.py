@@ -42,6 +42,8 @@ def parse_args():
     parser.add_argument("--reply-init-profile", action="store_true")
     parser.add_argument("--iccid", default="89999000000000000001")
     parser.add_argument("--imsi", default="999990000000001")
+    parser.add_argument("--nas-registration", choices=("registered", "searching"), default="registered",
+                        help="searching: SIM readable, but no mobile network")
     return parser.parse_args()
 
 
@@ -75,7 +77,7 @@ def build_init_profile_response(frame: bytes):
     return None
 
 
-def build_qmi_service_response(frame: bytes, iccid: str, imsi: str):
+def build_qmi_service_response(frame: bytes, iccid: str, imsi: str, registered: bool = True):
     if len(frame) < 47 or struct.unpack_from("<I", frame, 8)[0] != 0:
         return None
     service_id = struct.unpack_from("<I", frame, 32)[0]
@@ -90,6 +92,12 @@ def build_qmi_service_response(frame: bytes, iccid: str, imsi: str):
     if service_id == 3 and msg_id == 0x03:
         return qmi_response(frame, msg_id, transaction_id, RESULT_SUCCESS), "nas-indication-register-success"
     if service_id == 3 and msg_id == 0x24:
+        if not registered:
+            # registration_state 2 = not registered, searching; CS/PS detached,
+            # no selected network and an empty radio interface list.
+            serving_system = bytes((2, 2, 2, 0, 0))
+            return qmi_response(frame, msg_id, transaction_id, RESULT_SUCCESS + tlv(0x01, serving_system)), \
+                "nas-serving-system-not-registered-searching"
         serving_system = bytes((1, 1, 1, 2, 1, 8))
         return qmi_response(frame, msg_id, transaction_id, RESULT_SUCCESS + tlv(0x01, serving_system)), \
             "nas-serving-system-registered-lte"
@@ -176,7 +184,7 @@ def main():
                         server_binary_log.write(response)
                         state["replied"] = True
                     if args.reply_init_profile:
-                        built = build_init_profile_response(frame) or build_qmi_service_response(frame, args.iccid, args.imsi)
+                        built = build_init_profile_response(frame) or build_qmi_service_response(frame, args.iccid, args.imsi, args.nas_registration == "registered")
                         if built is not None:
                             response, description = built
                             client.sendall(response)

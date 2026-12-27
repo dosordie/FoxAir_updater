@@ -52,6 +52,11 @@ MAIN_SCENARIOS = {
     "success-without-step12",
     "same-version",
     "restart-at-50-resume",
+    # DTU without mobile service (offline mode of the updater, V1.2).
+    "offline-no-network",
+    "offline-no-data",
+    "offline-no-network-real-timing",
+    "offline-restart-at-50-resume",
 }
 CANCEL_SCENARIOS = {"success", "retry-success", "no-response", "rejected", "wrong-ssid", "c36c-only"}
 HANDSHAKE_SCENARIOS = {

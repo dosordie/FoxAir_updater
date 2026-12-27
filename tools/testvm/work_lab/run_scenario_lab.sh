@@ -34,6 +34,20 @@ if [[ "${HOST_MQTT_READY_BRIDGE:-0}" == 1 ]]; then
   [[ -x "$TOOLS/mqtt_ready_bridge.py" ]] || fail "missing host MQTT readiness bridge"
 fi
 
+# full: network, credentials and MQTT answer as on an online DTU.
+# no-data: registered, but neither credential server nor MQTT are reachable
+#          (for example an expired SIM that may still attach).
+# no-network: SIM readable, but never registered in a mobile network.
+export LTE_SERVICE=${LTE_SERVICE:-full}
+case "$LTE_SERVICE" in
+  full) ;;
+  no-data|no-network)
+    [[ "${CREDENTIAL_STUB:-0}" != 1 && "${HOST_MQTT_READY_BRIDGE:-0}" != 1 ]] ||
+      fail "LTE_SERVICE=$LTE_SERVICE excludes credential stub and MQTT bridge"
+    ;;
+  *) fail "unknown LTE_SERVICE: $LTE_SERVICE" ;;
+esac
+
 if [[ "${MQTT_TLS_STUB:-0}" == 1 ]]; then
   for path in "$TOOLS/mqtt_scenario_stub.py" "$TOOLS/prepare_tls_lab.py"; do
     [[ -e "$path" ]] || fail "missing: $path"
@@ -166,7 +180,8 @@ fi
     credential_pid=$!
   fi
 
-  if [[ "${MQTT_TLS_STUB:-0}" == 1 ]]; then
+  # Without mobile service only the prepared lab binary is used, no MQTT peer.
+  if [[ "${MQTT_TLS_STUB:-0}" == 1 && "$LTE_SERVICE" == full ]]; then
     [[ -x "$tools/mqtt_scenario_stub.py" ]] || {
       echo "mqtt_scenario_stub.py missing" >&2; exit 97;
     }
@@ -345,6 +360,9 @@ fi
     fi
     if [[ "${QMUX_INIT_PROFILE:-0}" == 1 ]]; then
       qmux_args+=(--reply-init-profile)
+    fi
+    if [[ "$LTE_SERVICE" == no-network ]]; then
+      qmux_args+=(--nas-registration searching)
     fi
     python3 "$tools/qmux_stub.py" "${qmux_args[@]}" &
     qmux_pid=$!

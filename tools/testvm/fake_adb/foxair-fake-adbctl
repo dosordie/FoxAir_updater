@@ -89,6 +89,11 @@ Direkt auf dem vorhandenen Work-Lab abbildbar:
   scenario stall-c350            -> FAULT_SCENARIO=no-c350-status
   scenario stall-c5a8            -> FAULT_SCENARIO=no-block-ack
   scenario restart-at-50-resume  -> LTE/QEMU restart, persistent C5A8 resume
+  scenario offline-no-network    -> SIM lesbar, nicht im Netz eingebucht
+  scenario offline-no-data       -> eingebucht, weder Zugangsdaten-Server noch MQTT
+                                   (z. B. abgelaufene SIM)
+  scenario offline-no-network-real-timing -> wie offline-no-network, > 30 Minuten
+  scenario offline-restart-at-50-resume   -> wie restart-at-50-resume, ohne Netz
   handshake-scenario success
   handshake-scenario missing-status-2 -> no-c357-status
   same-version-scenario success  -> c350-status0

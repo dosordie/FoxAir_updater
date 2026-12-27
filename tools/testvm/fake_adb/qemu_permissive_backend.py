@@ -630,6 +630,10 @@ def _seed_paused_qemu_service_readiness(command: str) -> None:
         if digest == "57b415b0143f598e81bccb9d5d5c4ee848df817b79dc1493c3cfdb6d8c96409c":
             idle_state = {0x129189: b"\x0b", 0x12918a: b"\x04",
                           0x1292fc: b"\x0c", 0xa0728: b"\0"}
+        if work.offline_scenario_active():
+            idle_state = dict(work.lab_readiness_fields(digest) or ())
+            if not idle_state:
+                raise RuntimeError("offline scenarios need the DTU V1.2 service")
         for address, value in idle_state.items():
             if os.pwrite(fd, value, address) != len(value):
                 raise RuntimeError(f"short VM readiness write at {address}")
