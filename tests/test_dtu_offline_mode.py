@@ -213,6 +213,9 @@ class OfflineSupervisorShellTests(unittest.TestCase):
     def run_shell(self, body, pokes, layout=4096 * 2):
         helper = (
             "import ctypes,sys,time\n"
+            # The DTU runs as root. An unprivileged CI user needs this opt-in,
+            # because Yama ptrace_scope=1 blocks /proc/PID/mem of a sibling.
+            "ctypes.CDLL(None).prctl(0x59616D61,ctypes.c_ulong(-1),0,0,0)\n"
             f"b=ctypes.create_string_buffer({layout})\n"
             f"for o,v in {pokes!r}: b[o:o+len(v)]=v\n"
             "print(ctypes.addressof(b),flush=True)\ntime.sleep(60)\n")
