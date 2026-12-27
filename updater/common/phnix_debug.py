@@ -6,6 +6,7 @@ diagnostic facts only; callers must never use them to advance a safety state.
 
 from __future__ import annotations
 
+import codecs
 import re
 import socket
 import threading
@@ -397,6 +398,43 @@ class TcpDebugSource:
         self._socket.close()
 
 
+class RepeatLimiter:
+    """Drop identical trace lines that arrive in a flood.
+
+    Without cloud the LTE service can repeat the same three lines thousands of
+    times per second (it retries a status report without any pause). Passing
+    them all on froze the GUI for minutes. Lines with an OTA meaning
+    (parse_debug_line) are never dropped, and the dropped number is reported.
+    """
+
+    def __init__(self, limit: int = 5, window: float = 1.0,
+                 clock: Callable[[], float] = time.monotonic):
+        self._limit, self._window, self._clock = limit, window, clock
+        self._started = clock()
+        self._seen: dict[str, int] = {}
+        self._dropped = 0
+
+    def flush(self) -> str | None:
+        """Start a new window when due; return a note about dropped lines."""
+        now = self._clock()
+        if now - self._started < self._window:
+            return None
+        dropped, self._dropped = self._dropped, 0
+        self._started = now
+        self._seen.clear()
+        return f"[FoxAir Updater] {dropped} gleichlautende Zeilen ausgelassen" if dropped else None
+
+    def drop(self, line: str) -> bool:
+        """True for a line that was already passed on often in this window."""
+        if self._seen.get(line, 0) < self._limit:
+            return False
+        self._dropped += 1
+        return True
+
+    def passed(self, line: str) -> None:
+        self._seen[line] = self._seen.get(line, 0) + 1
+
+
 class PhnixDebugCapture:
     """One physical reader shared by named, independently-lived consumers."""
     def __init__(
@@ -470,8 +508,17 @@ class PhnixDebugCapture:
         for callback in callbacks:
             callback(status, error)
 
+    def _deliver(self, line: str, event: DebugEvent | None) -> None:
+        with self._lock:
+            callbacks = list(self._consumers.values())
+        for callback in callbacks:
+            callback(line, event)
+
     def _read_loop(self) -> None:
         pending = ""
+        # Incremental: a chunk may end in the middle of a Chinese character.
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        limiter = RepeatLimiter()
         source = None
         try:
             source = self._factory()
@@ -490,22 +537,25 @@ class PhnixDebugCapture:
                     # kept the existing physical reader alive.
                     self._restart_requested = False
                 chunk = source.read(8192)
+                note = limiter.flush()
+                if note:
+                    self._deliver(note, None)
                 if not chunk:
                     time.sleep(0.02)
                     continue
-                pending += chunk.decode("utf-8", errors="replace")
+                pending += decoder.decode(chunk)
                 if len(pending) > 1_048_576:
                     pending = pending[-1_048_576:]
                 lines = pending.splitlines(keepends=True)
                 pending = "" if not lines or lines[-1].endswith(("\r", "\n")) else lines.pop()
                 for raw in lines:
                     original = raw.rstrip("\r\n")
-                    safe = redact_debug_text(original)
+                    if limiter.drop(original):
+                        continue
                     event = parse_debug_line(original)
-                    with self._lock:
-                        callbacks = list(self._consumers.values())
-                    for callback in callbacks:
-                        callback(safe, event)
+                    if event is None:
+                        limiter.passed(original)
+                    self._deliver(redact_debug_text(original), event)
         except Exception as error:
             self.last_error = str(error)
             self.status = "Verbindung beendet" if isinstance(error, ConnectionError) else "Verbindung fehlgeschlagen"

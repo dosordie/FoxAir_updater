@@ -74,6 +74,45 @@ class PhnixDebugTests(unittest.TestCase):
         self.assertEqual(opens[0].created_thread, opens[0].read_thread)
         self.assertEqual(opens[0].created_thread, opens[0].close_thread)
 
+    def test_offline_report_flood_is_limited_without_losing_ota_events(self):
+        # Field-like flood of the offline LTE service, in chunks that also cut
+        # through the Chinese characters.
+        flood = ('sendBuf: {"cmd":"CMD_OTA","code":"0052","param":{"deviceCode":"","progress":"100"}}\r\n'
+                 "IOT_MQTT_CheckStateNormal = -2\r\nmqtt连接未正常，不做透传\r\n")
+        block = "readCount=168  size=168\r\n"
+        data = (flood * 20000 + block * 50 + flood * 20000 + "主板升级成功<5>\r\n").encode("utf-8")
+        chunks = [data[i:i + 1000] for i in range(0, len(data), 1000)]
+
+        class FloodSource(FakeSource):
+            def read(self, size):
+                if chunks:
+                    return chunks.pop(0)
+                time.sleep(0.01)
+                return b""
+
+        lines, events = [], []
+
+        def consume(line, event):
+            lines.append(line)
+            if event is not None:
+                events.append(event.kind)
+
+        capture = PhnixDebugCapture(FloodSource)
+        capture.add_consumer("update", consume)
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline and not (
+                "manufacturer-success" in events and any("ausgelassen" in line for line in lines[-1:])):
+            time.sleep(0.02)
+        capture.remove_consumer("update")
+        self.assertEqual(events.count("firmware-block"), 50)
+        self.assertEqual(events.count("manufacturer-success"), 1)
+        self.assertLess(len(lines), 1000)
+        self.assertFalse([line for line in lines if "\ufffd" in line])
+        dropped = sum(int(line.split()[2]) for line in lines if "ausgelassen" in line)
+        passed = sum("ausgelassen" not in line for line in lines)
+        # A chunk cut between \r and \n adds an empty line, so not exactly equal.
+        self.assertGreaterEqual(dropped + passed, 120000 + 51)
+
     def test_update_end_does_not_close_open_monitor(self):
         source = FakeSource()
         capture = PhnixDebugCapture(lambda: source)
