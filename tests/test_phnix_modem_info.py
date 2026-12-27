@@ -1,6 +1,7 @@
 import re
 import unittest
 
+from updater.dtu_ota.build_profiles import SERVICE_SHA256_COMMAND
 from updater.common.phnix_modem_info import (
     BOARD_HARDWARE_CODE_ADDRESS,
     BOARD_HARDWARE_VERSION_ADDRESS,
@@ -63,7 +64,7 @@ class FakeAdb:
 
     def shell(self, command: str, check: bool = True) -> str:
         self.commands.append(command)
-        if "sha256sum '/data/phnixIot4G'" in command:
+        if command == SERVICE_SHA256_COMMAND:
             return self.service_hash
         if command == "pidof phnixIot4G":
             return self.pid

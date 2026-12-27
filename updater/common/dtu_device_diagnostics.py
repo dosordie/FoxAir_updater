@@ -10,7 +10,9 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
-from updater.dtu_ota.build_profiles import DtuBuildIdentificationError, lookup_build
+from updater.dtu_ota.build_profiles import (
+    SERVICE_SHA256_COMMAND, DtuBuildIdentificationError, lookup_build,
+)
 
 OTA_INFO_PATH = "/data/phnixIot_device_OTA_INFO"
 SERVICE_PATH = "/data/phnixIot4G"
@@ -64,9 +66,7 @@ def read_dtu_identity(adb) -> dict[str, Any]:
             result["stored_version"] = parse_ota_info_version(raw)
             result["stored_status"] = "ok" if result["stored_version"] else "invalid_version"
 
-    digest = _safe_shell(
-        adb, "sha256sum '/data/phnixIot4G' 2>/dev/null | awk '{print $1}'"
-    ).lower()
+    digest = _safe_shell(adb, SERVICE_SHA256_COMMAND).lower()
     if SHA256_RE.fullmatch(digest):
         result["service_sha256"] = digest
         try:

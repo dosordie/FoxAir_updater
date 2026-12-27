@@ -13,6 +13,17 @@ from dataclasses import dataclass
 
 
 SERVICE_PATH = "/data/phnixIot4G"
+
+# The vendor watchdog /data/helloworld counts every "ps aux" line containing
+# the service name and runs "killall -9" on the service when it sees more than
+# two. An adb shell command that spells the name out is counted as well: once
+# for its shell, once per forked subshell and once per child with the name in
+# its arguments. Longer read-only commands therefore build the name at runtime
+# and never pass it to a child process. Works for V1.0 and V1.2 alike.
+SERVICE_NAME_SH = 'S=phnixIot; S="${S}4G"'
+SERVICE_SHA256_COMMAND = (
+    SERVICE_NAME_SH + "; sha256sum 2>/dev/null < \"/data/$S\" | awk '{print $1}'"
+)
 _SHA256_RE = re.compile(r"^[a-fA-F0-9]{64}$")
 
 
@@ -99,9 +110,7 @@ def identify_adb(adb) -> DtuBuildProfile:
     The caller must pin the result in its package; the DTU-side supervisor
     independently verifies the on-device hash again before an OTA run.
     """
-    raw = adb.shell(
-        "sha256sum '/data/phnixIot4G' 2>/dev/null | awk '{print $1}'"
-    )
+    raw = adb.shell(SERVICE_SHA256_COMMAND)
     return lookup_build(raw.strip())
 
 

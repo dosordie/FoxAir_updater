@@ -7,6 +7,7 @@ from dataclasses import asdict
 from pathlib import Path
 from unittest import mock
 
+from updater.dtu_ota.build_profiles import SERVICE_SHA256_COMMAND
 from updater.dtu_ota.client import DtuOtaClient, RunnerClientError
 from updater.dtu_ota.package import (
     DtuOtaPackage, PackageError, ota_command_bytes, shell_payload_bytes,
@@ -29,7 +30,7 @@ class FakeAdb:
 
     def shell(self, command, check=True):
         self.commands.append((command, check))
-        if "sha256sum '/data/phnixIot4G'" in command:
+        if command == SERVICE_SHA256_COMMAND:
             return "7c573431f0a67620d473419644a83a4f4dc04b8a91bde5923c74a63ba1eaedb7"
         if command.startswith("cat '") and "/status.json'" in command:
             run_id = command.split("/runs/", 1)[1].split("/", 1)[0]
