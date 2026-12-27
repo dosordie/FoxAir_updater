@@ -14,7 +14,6 @@ from PySide6.QtWidgets import QApplication, QLabel
 
 import foxair_updater_gui as base
 import foxair_updater_runner_user_gui as user_gui
-from updater.common.ota_completion_display import readiness_failure_text
 
 
 class MainWindow(user_gui.MainWindow):
@@ -440,7 +439,7 @@ class MainWindow(user_gui.MainWindow):
             ),
             "post-restart-preflight": "LTE-Dienst wird nach dem Neustart erneut geprüft",
             "recovery-service-restart": "Update-Dienst ist ausgefallen und wird automatisch neu gestartet",
-            "offline-service-restart": "Offline-Modus wird beendet – LTE-Dienst wird neu gestartet",
+            "offline-service-restart": "Firmwareupdate bestätigt – LTE-Dienst wird noch neu gestartet",
             "recovery-hook-attach": "Update-Überwachung wird wieder mit dem LTE-Dienst verbunden",
             "recovery-wait-mainboard": "Warte auf das Mainboard – Wiederaufnahme kann rund 15 Minuten dauern",
             "recovery-resumed": "Firmwareübertragung wurde automatisch fortgesetzt",
@@ -469,15 +468,6 @@ class MainWindow(user_gui.MainWindow):
                 "Mobilfunk- oder Cloud-Verbindung des LTE-Modems. Am Mainboard wurde nichts verändert."
             )
 
-        if reason == "offline_start_timeout":
-            return (
-                "Das Firmwareupdate konnte nicht rechtzeitig an den LTE-Dienst übergeben werden und wurde "
-                "beendet. Es wurden keine Firmwaredaten an das Mainboard übertragen."
-            )
-
-        if reason == "offline_mode_dtu_online":
-            return readiness_failure_text("code 149")
-
         phase_text = {
             "dry-run-complete": (
                 "Die Vorprüfung ist abgeschlossen. Das Firmwareupdate ist vorbereitet, aber noch nicht gestartet."
@@ -499,7 +489,8 @@ class MainWindow(user_gui.MainWindow):
                 "Der LTE-Kommunikationsdienst ist vollständig bereit. Das Firmwareupdate kann fortgesetzt werden."
             ),
             "offline-service-restart": (
-                "Zum Beenden des Offline-Modus wird der LTE-Kommunikationsdienst noch einmal neu gestartet."
+                "Das Mainboard hat das Firmwareupdate bestätigt. Zum Beenden des Offline-Modus wird "
+                "der LTE-Kommunikationsdienst noch einmal neu gestartet."
             ),
             "post-restart-preflight": (
                 "Nach dem Neustart des LTE-Dienstes werden die Update-Voraussetzungen erneut geprüft."

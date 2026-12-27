@@ -27,7 +27,7 @@ jobs:
           python-version: "3.11"
 
       - name: Stamp development build version (without touching main or tagging)
-        if: github.ref_name == 'work'
+        if: true
         shell: pwsh
         run: |
           # Derive a unique development label from the current stable source version.

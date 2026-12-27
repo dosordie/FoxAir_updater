@@ -10,9 +10,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 import foxair_updater_release_product as release
-from updater.common.ota_completion_display import (
-    OFFLINE_RESTORE_NOTE, completion_display, offline_restore_required,
-)
+from updater.common.ota_completion_display import completion_display
 
 
 PASSIVE_STATUS_STALE_SECONDS = 10.0
@@ -134,10 +132,6 @@ class MainWindow(release.MainWindow):
         # keep the percentage but mark the unresolved finish visibly.
         if not hasattr(self, "_normal_progress_style"):
             self._normal_progress_style = self.progress.styleSheet()
-        if offline_restore_required(status):
-            # Independent of the board result: shown after a failure as well.
-            self._set_step("runner-offline-restore", "warn", OFFLINE_RESTORE_NOTE)
-            self._render_flow()
         guarded = status.get("recovery") == "required"
         self.progress.setStyleSheet(
             self._normal_progress_style + "QProgressBar::chunk { background: #d97706; }"

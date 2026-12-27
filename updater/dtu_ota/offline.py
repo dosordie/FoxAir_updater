@@ -81,7 +81,6 @@ _SUPERVISOR_PATCHES = (
         "offline functions",
         "case \"$ACTION\" in\n    preflight) preflight_action ;;\n",
         "%PART%\ncase \"$ACTION\" in\n    offline-guard) offline_guard_action ;;\n"
-        "    offline-finish) offline_finish_action ;;\n"
         "    preflight) preflight_action ;;\n",
         1,
     ),
@@ -122,43 +121,12 @@ _SUPERVISOR_PATCHES = (
         1,
     ),
     (
-        "refuse an online DTU",
-        "    case \"$SERVICE_START_IDENTITY\" in *:) return 147 ;; esac\n",
-        "    case \"$SERVICE_START_IDENTITY\" in *:) return 147 ;; esac\n"
-        "    offline_never_connected \"$SERVICE_PID\" || return 149\n",
-        1,
-    ),
-    (
-        "start timeout",
-        "        if test -f \"$ABORT\"; then\n            if test \"$ABORT_ALLOWED\" = true; then\n",
-        "        offline_start_deadline\n"
-        "        if test -f \"$ABORT\"; then\n            if test \"$ABORT_ALLOWED\" = true; then\n",
-        1,
-    ),
-    # Every result that ends the run also ends the offline mode.
-    (
         "end of run",
-        "terminal_result() {\n",
-        "terminal_result() {\n    offline_before_terminal \"$1\"\n",
-        1,
-    ),
-    (
-        "late success",
-        "            if test -f \"$RUN_DIR/completion-guard\" && late_hook_completion_verified; then\n"
-        "                finalize_late_hook_success\n",
-        "            if offline_late_verified; then\n                offline_late_start\n",
-        1,
-    ),
-    (
-        "status field",
-        "\"dtu_operation_restored\":%s}\\n' \\\n",
-        "\"dtu_operation_restored\":%s,\"offline_restore\":\"%s\"}\\n' \\\n",
-        1,
-    ),
-    (
-        "status value",
-        "\"$DTU_RESTART_ALLOWED\" \"$DTU_OPERATION_RESTORED\" > \"$tmp\"",
-        "\"$DTU_RESTART_ALLOWED\" \"$DTU_OPERATION_RESTORED\" \"$OFFLINE_RESTORE\" > \"$tmp\"",
+        "                    CLEANUP_CONFIRMED=true DTU_OPERATION_RESTORED=true\n"
+        "                    stop_http\n                    PROGRESS=100\n",
+        "                    CLEANUP_CONFIRMED=true DTU_OPERATION_RESTORED=true\n"
+        "                    stop_http\n                    PROGRESS=100\n"
+        "                    offline_finish_service || true\n",
         1,
     ),
 )

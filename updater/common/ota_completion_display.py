@@ -10,17 +10,6 @@ MAINBOARD_TEXT = {
 }
 
 
-OFFLINE_RESTORE_NOTE = (
-    "Der LTE-Dienst ist noch im Offline-Modus, weil sein Neustart nicht bestätigt wurde. "
-    "Bitte das LTE-Modem einmal neu starten."
-)
-
-
-def offline_restore_required(status):
-    """Ended offline run whose final service restart was not confirmed."""
-    return status.get("terminal") is True and status.get("offline_restore") == "required"
-
-
 def three_states(status):
     """v0.5.5: mainboard, DTU operation and readiness are shown separately."""
     evidence = status.get("mainboard_evidence")
@@ -69,11 +58,10 @@ def completion_display(status):
         note = "Erfolgshistorie erhalten. Abschluss und Neustart bleiben gesperrt; Diagnose prüfen."
     elif complete and cleanup:
         headline = "Firmwareupdate erfolgreich abgeschlossen."
-        note = OFFLINE_RESTORE_NOTE if offline_restore_required(status) else ""
+        note = ""
     elif status.get("terminal") is True and status.get("phase") == "communication-restored" and cleanup:
         headline = "Mainboard meldet Firmwareupdate erfolgreich."
-        note = (OFFLINE_RESTORE_NOTE if offline_restore_required(status) else
-                "LTE-Kommunikation wiederhergestellt; laufende Zielversion separat prüfen.")
+        note = "LTE-Kommunikation wiederhergestellt; laufende Zielversion separat prüfen."
     elif status.get("recovery") == "required" and status.get("phase") == "reboot-detected" and states:
         headline = "Mainboard meldet Firmwareupdate erfolgreich."
         note = ("Das LTE-Modem wurde neu gestartet. Bitte in den Experteneinstellungen "
@@ -232,7 +220,7 @@ def offline_hint_text(connection):
     )
 
 
-# v0.5.5 DTU readiness preflight (supervisor load_package codes 140-147, offline mode 148-149).
+# v0.5.5 DTU readiness preflight (supervisor load_package codes 140-147, offline mode 148).
 READINESS_FAILURES = {
     72: "Auf dem LTE-Modem läuft noch ein früheres Update (Debugger oder Hook aktiv). "
         "Bitte das LTE-Modem neu starten und das Update danach erneut starten.",
@@ -250,9 +238,6 @@ READINESS_FAILURES = {
     148: "Offline-Modus: Das LTE-Modem hat die Wärmepumpe noch nicht erkannt. Bitte prüfen, ob die "
          "Wärmepumpe eingeschaltet und das LTE-Modem richtig angeschlossen ist, und nach einigen "
          "Minuten erneut versuchen.",
-    149: "Das LTE-Modem ist oder war seit seinem Start mit der Cloud verbunden. Der Offline-Modus ist nur "
-         "für LTE-Modems ohne Verbindung gedacht. Bitte das normale Firmwareupdate verwenden. Ist die "
-         "Verbindung erst kürzlich ausgefallen, das LTE-Modem neu starten und es danach erneut versuchen.",
 }
 
 

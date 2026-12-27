@@ -74,20 +74,6 @@ printf "PHNIX offline yield ready=%u tries=%u pc=0x%x uart=%u step=%u run=%u\n",
 GDBEOF
 }
 
-offline_idle_condition() {
-    # Same conditions as the supervisor's readiness check, evaluated again in
-    # the stopped service directly before the handover: UART idle, board step
-    # 12, run step, all OTA flags 0, complete ProductKey, never online.
-    printf '%s' '*(unsigned int *)0x930dc == 0 && *(unsigned char *)0x98a94 == 12 && *(int *)0x936a8 == 0'
-    printf '%s' ' && (*(unsigned char *)0x98903 == 5 || *(unsigned char *)0x98903 == 7 || *(unsigned char *)0x98903 == 11)'
-    for ic_flag in 0x98a7c 0x98a86 0x98a92 0x988fc 0x988fd; do
-        printf ' && *(unsigned char *)%s == 0' "$ic_flag"
-    done
-    for ic_key in 0x94eb8 0x94eb9 0x94eba 0x94ebb 0x94ebc 0x94ebd 0x94ebe 0x94ebf; do
-        printf ' && *(unsigned char *)%s >= 0x30 && *(unsigned char *)%s <= 0x7a' "$ic_key" "$ic_key"
-    done
-}
-
 offline_enable_ota_state() {
     # dtu_upgrade_pro() returns at once unless dtu_run_step is 11, and nobody
     # sets 11 without MQTT. 0x9892c counts seconds without cloud; above 1800
@@ -122,7 +108,7 @@ GDBEOF
     JSON=$(tr -d '\r\n' < "$COMMAND")
     ESCAPED=$(printf '%s' "$JSON" | sed 's/\\/\\\\/g; s/"/\\"/g')
     printf '%s\n' "shell echo '{\"phase\":\"waiting-for-yield-loop\",\"terminal\":false}' > $STATUS.new && mv $STATUS.new $STATUS"
-    offline_wait_for_yield "$(offline_idle_condition)"
+    offline_wait_for_yield '*(unsigned int *)0x930dc == 0 && *(unsigned char *)0x98a94 == 12 && *(unsigned char *)0x94eb8 != 0 && (*(unsigned char *)0x98903 == 5 || *(unsigned char *)0x98903 == 7 || *(unsigned char *)0x98903 == 11)'
     cat <<GDBEOF
 if \$offline_ready == 0
   shell echo '{"phase":"precondition-rejected","terminal":true,"armed":false,"active":false,"recovery_required":false}' > $STATUS.new && mv $STATUS.new $STATUS
@@ -131,47 +117,15 @@ if \$offline_ready == 0
   quit
 end
 GDBEOF
-    # The marker comes first: from here on a restore replaces the process.
-    #
-    # Run step 11 is set only after the parser has returned. It lets the second
-    # thread run dtu_upgrade_pro(), which polls the order counter (0x98938)
-    # without pause. The parser sets that counter before it stores the SSID, and
-    # the other thread then reloads the old OTA_INFO over it: the order would go
-    # out with SSID 0 (seen in the lab).
+    offline_enable_ota_state
     cat <<GDBEOF
-shell touch $INJECTION_STARTED
-set {unsigned char}0x98903 = 5
-set {unsigned int}0x9892c = 0
 set {char[512]} 0x94ab4 = "$ESCAPED"
+shell touch $INJECTION_STARTED
 shell echo '{"phase":"parser-injection","terminal":false,"armed":true,"active":false}' > $STATUS.new && mv $STATUS.new $STATUS
 set \$r0 = 0x94ab4
 set \$lr = 0x1fe40
 set \$pc = 0x19958
-break *0x1fe40
-set \$offline_return = \$bpnum
 break *0x1c4bc
-continue
-printf "PHNIX offline parser pc=0x%x order=%u ssid=0x%x\n", \$pc, *(unsigned int *)0x98938, *(unsigned short *)0x91bdc
-set \$offline_order = 0
-if \$pc == 0x1fe40 && *(unsigned int *)0x98938 != 0 && *(unsigned short *)0x91bdc != 0
-  set \$offline_order = 1
-end
-# The breakpoint on the C350 sender stays, so it is in place before run step 11.
-delete \$offline_return
-if \$offline_order == 0
-  delete
-  shell echo '{"phase":"parser-rejected","terminal":true,"armed":false,"active":false,"c350_sent":false,"recovery_required":false}' > $STATUS.new && mv $STATUS.new $STATUS
-  shell $0 _restore-state --status $STATUS
-  detach
-  quit
-end
-# The service calls its own set_dtu_run_step(11) after the resume, so the
-# breakpoint above is active before the other thread can send the order. (QEMU
-# keeps other threads running while GDB is stopped.)
-set {unsigned int}0x9892c = 0
-set \$r0 = 11
-set \$lr = 0x1fe40
-set \$pc = 0x1d2f8
 continue
 printf "PHNIX post-parser pc=0x%x\n", \$pc
 if \$pc != 0x1c4bc
