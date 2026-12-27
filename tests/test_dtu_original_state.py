@@ -18,7 +18,7 @@ class FakeAdb:
         self.values = {
             "pidof phnixIot4G": "2002",
             "readlink /proc/2002/exe": "/data/phnixIot4G",
-            "sha256sum '/data/phnixIot4G'": EXPECTED_SERVICE_SHA256.lower(),
+            original_state.SERVICE_SHA256_COMMAND: EXPECTED_SERVICE_SHA256.lower(),
             "TracerPid": "State:\tS (sleeping)\nTracerPid:\t0",
             "$4 == \"{helloworld}\"": "100\n101",
             ":1883": "tcp 0 0 10.0.0.2:4567 1.2.3.4:1883 ESTABLISHED",
@@ -189,7 +189,7 @@ class OriginalStateTests(unittest.TestCase):
 
     def test_v10_service_counts_as_original_and_restores_with_its_own_hook(self):
         adb = FakeAdb()
-        adb.values["sha256sum '/data/phnixIot4G'"] = V10.service_sha256
+        adb.values[original_state.SERVICE_SHA256_COMMAND] = V10.service_sha256
         result = original_state.original_state_snapshot(adb)
         self.assertTrue(result["checks"]["service_original"])
         self.assertEqual(result["service_build"], "V1.0")
@@ -205,7 +205,7 @@ class OriginalStateTests(unittest.TestCase):
 
     def test_unknown_service_is_not_original_and_restore_is_refused(self):
         adb = FakeAdb()
-        adb.values["sha256sum '/data/phnixIot4G'"] = "ab" * 32
+        adb.values[original_state.SERVICE_SHA256_COMMAND] = "ab" * 32
         result = original_state.original_state_snapshot(adb)
         self.assertFalse(result["checks"]["service_original"])
         self.assertIsNone(result["service_build"])

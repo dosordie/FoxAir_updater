@@ -47,7 +47,7 @@ class FakeAdb:
                 "=== /proc/123/status ===\nState:\tZ (zombie)\n"
                 "=== dmesg tail (last 400 lines) ===\nno oom killer entry\n"
             )
-        if "SERVICE_PID=$(pidof phnixIot4G" in command:
+        if "boot_id=$(" in command:
             return (
                 "boot_id=test-boot\n"
                 "uptime=123.00 45.00\n"
@@ -104,7 +104,7 @@ class SameDayFakeAdb(FakeAdb):
             return "PRESENT" if remote in self.files else "ABSENT"
         if "=== /proc/meminfo ===" in command:
             return "=== /proc/meminfo ===\nMemAvailable: 100000 kB\n"
-        if "SERVICE_PID=$(pidof phnixIot4G" in command:
+        if "boot_id=$(" in command:
             return "boot_id=test-boot\nservice_pids=123\nservice_tracer_pid=0"
         return ""
 
@@ -347,3 +347,49 @@ class RuntimeSnapshotThreadTests(unittest.TestCase):
             self.assertIn(f"--- {role} pid={proc.pid} tid={proc.pid} ---", out)
         self.assertRegex(out, r"wchan: [^\n]*\nsyscall: [^\n]*\nstat: \d+ \(sleep\) ")
         self.assertRegex(out, r"\nSigBlk:\s+[0-9a-f]{16}\n")
+
+    def test_snapshots_find_the_service_without_pidof(self):
+        from updater.dtu_ota.diagnostics import runtime_snapshot, system_snapshot
+
+        class LocalAdb:
+            def shell(self, command, check=False):
+                return subprocess.run(["sh", "-c", command], capture_output=True, text=True, timeout=30).stdout
+
+        with tempfile.TemporaryDirectory() as temp:
+            stand_in = Path(temp, "phnixIot4G")
+            stand_in.symlink_to(shutil.which("sleep"))
+            service = subprocess.Popen(["sleep", "30"], executable=str(stand_in))
+            try:
+                system = system_snapshot(LocalAdb())
+                runtime = runtime_snapshot(LocalAdb())
+            finally:
+                service.kill()
+                service.wait()
+        self.assertRegex(system, rf"(?m)^service_pids=.*\b{service.pid}\b")
+        self.assertRegex(system, r"(?m)^service_threads=1$")
+        self.assertRegex(runtime, r"(?m)^service_pid=\d+$")
+        self.assertIn(f"=== threads service pid={service.pid} ===", runtime)
+
+
+class WatchdogCountTests(unittest.TestCase):
+    """The vendor watchdog kills the service when "ps aux" shows its name too often."""
+
+    def test_diagnostic_commands_never_show_the_service_name(self):
+        from updater.common.dtu_device_diagnostics import read_dtu_diagnostics
+        from updater.dtu_ota.build_profiles import SERVICE_SHA256_COMMAND
+
+        commands = []
+
+        class RecordingAdb(FakeAdb):
+            def shell(self, command, check=True):
+                commands.append(command)
+                return super().shell(command, check)
+
+        adb = RecordingAdb()
+        with tempfile.TemporaryDirectory() as temp:
+            create_bundle(adb, Path(temp) / "diag.zip")
+        read_dtu_diagnostics(adb)
+        self.assertIn(SERVICE_SHA256_COMMAND, commands)
+        self.assertTrue(any("=== /proc/meminfo ===" in command for command in commands))
+        for command in commands:
+            self.assertNotIn("phnixIot4G", command)
