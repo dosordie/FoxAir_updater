@@ -12,7 +12,7 @@ from pathlib import Path
 
 from updater.common.firmware_manifest import FirmwareManifest
 from updater.dtu_ota.build_profiles import (
-    V10, V12, DtuBuildIdentificationError, identify_adb, lookup_build,
+    SERVICE_SHA256_COMMAND, V10, V12, DtuBuildIdentificationError, identify_adb, lookup_build,
 )
 from updater.dtu_ota.client import DtuOtaClient, RunnerClientError
 from updater.dtu_ota.package import DtuOtaPackage, PackageError
@@ -30,7 +30,7 @@ class FakeBuildAdb:
             return ""
         if command == RESERVATION_PROBE:
             return "FREE"
-        if "sha256sum '/data/phnixIot4G'" in command:
+        if command == SERVICE_SHA256_COMMAND:
             return self.service_hash
         raise AssertionError("unexpected command before preflight: " + command)
 
@@ -109,7 +109,7 @@ class DtuBuildProfileTests(unittest.TestCase):
                     return ""
                 if command == RESERVATION_PROBE:
                     return "FREE"
-                if "sha256sum '/data/phnixIot4G'" in command:
+                if command == SERVICE_SHA256_COMMAND:
                     return self.service_hash
                 self.commands.append(command)
                 return ""

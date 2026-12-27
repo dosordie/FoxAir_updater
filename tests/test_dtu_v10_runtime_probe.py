@@ -5,7 +5,7 @@ import re
 import unittest
 
 from devtools.phnix_ota_v10.probe_runtime import probe
-from updater.dtu_ota.build_profiles import V10, V12
+from updater.dtu_ota.build_profiles import SERVICE_SHA256_COMMAND, V10, V12
 
 
 class ProbeAdb:
@@ -17,7 +17,7 @@ class ProbeAdb:
 
     def shell(self, command, check=True):
         self.calls.append(command)
-        if "sha256sum '/data/phnixIot4G'" in command:
+        if command == SERVICE_SHA256_COMMAND:
             return self.sha
         if command == "pidof phnixIot4G":
             return self.pids

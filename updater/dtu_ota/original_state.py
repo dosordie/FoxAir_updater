@@ -26,7 +26,9 @@ for candidate in (Path(__file__).resolve().parents[2], Path.cwd()):
         break
 
 from updater.common.adb_transport import AdbClient, TransportError
-from updater.dtu_ota.build_profiles import KNOWN_BUILDS, DtuBuildProfile
+from updater.dtu_ota.build_profiles import (
+    KNOWN_BUILDS, SERVICE_SHA256_COMMAND, DtuBuildProfile,
+)
 from updater.dtu_ota.package import EXPECTED_SERVICE_SHA256  # noqa: F401 - kept for callers
 
 REMOTE_SERVICE = "/data/phnixIot4G"
@@ -156,9 +158,7 @@ def original_state_snapshot(adb: AdbClient) -> dict[str, Any]:
         service_path = (
             LAB_SERVICE_MARKER if f"{LAB_SERVICE_MARKER} " in lab_cmdline + " " else ""
         )
-    service_sha256 = adb.shell(
-        f"sha256sum '{REMOTE_SERVICE}' 2>/dev/null | awk '{{print $1}}'"
-    ).upper()
+    service_sha256 = adb.shell(SERVICE_SHA256_COMMAND).upper()
     service_state = (
         adb.shell(
             f"awk '/^State:|^TracerPid:/ {{print}}' /proc/{service_pid}/status 2>/dev/null || true"
@@ -393,7 +393,7 @@ def restore_original_state(
     # separate, version-specific hooks (V1.2 also restores the statistics
     # file, which V1.0 does not have). An unknown build is refused.
     build = _known_build(
-        adb.shell(f"sha256sum '{REMOTE_SERVICE}' 2>/dev/null | awk '{{print $1}}'")
+        adb.shell(SERVICE_SHA256_COMMAND)
     )
     if build is None:
         raise OriginalStateError(

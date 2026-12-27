@@ -39,6 +39,7 @@ for candidate in (Path(__file__).resolve().parents[2], Path.cwd()):
 
 from updater.common.adb_transport import AdbClient, TransportError
 from updater.common.dtu_device_diagnostics import parse_ota_info_version, read_dtu_diagnostics
+from updater.dtu_ota.build_profiles import SERVICE_NAME_SH
 from updater.dtu_ota.client import REMOTE_BASE, RUN_ID_RE
 
 
@@ -233,9 +234,23 @@ def read_optional(adb: AdbClient, remote: str) -> tuple[bytes | None, str | None
         return None, str(error)
 
 
+# Finds the service with shell builtins only: neither this shell nor a child
+# process (pidof) may show the service name, see SERVICE_NAME_SH.
+_SERVICE_PIDS_SH = SERVICE_NAME_SH + r'''
+service_pids() {
+  for P in /proc/[0-9]*; do
+    N=
+    { read -r N < "$P/comm"; } 2>/dev/null
+    if [ "$N" = "$S" ]; then echo "${P#/proc/}"; fi
+  done
+}
+SERVICE_PIDS=$(service_pids)
+SERVICE_PID=${SERVICE_PIDS%%[!0-9]*}
+'''
+
+
 def system_snapshot(adb: AdbClient) -> str:
-    command = r'''
-SERVICE_PID=$(pidof phnixIot4G 2>/dev/null | awk '{print $1}')
+    command = _SERVICE_PIDS_SH + r'''
 echo "boot_id=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || true)"
 echo "dtu_system_time_utc=$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || true)"
 echo "uptime=$(cat /proc/uptime 2>/dev/null || true)"
@@ -243,7 +258,7 @@ echo "loadavg=$(cat /proc/loadavg 2>/dev/null || true)"
 echo "mem_total_kb=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null)"
 echo "mem_free_kb=$(awk '/^MemFree:/ {print $2}' /proc/meminfo 2>/dev/null)"
 echo "mem_available_kb=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo 2>/dev/null)"
-echo "service_pids=$(pidof phnixIot4G 2>/dev/null || true)"
+echo "service_pids=$(echo $SERVICE_PIDS)"
 if [ -n "$SERVICE_PID" ]; then
   echo "service_state=$(awk '/^State:/ {print $2,$3}' /proc/$SERVICE_PID/status 2>/dev/null)"
   echo "service_tracer_pid=$(awk '/^TracerPid:/ {print $2}' /proc/$SERVICE_PID/status 2>/dev/null)"
@@ -251,7 +266,7 @@ if [ -n "$SERVICE_PID" ]; then
   echo "service_vmsize_kb=$(awk '/^VmSize:/ {print $2}' /proc/$SERVICE_PID/status 2>/dev/null)"
   echo "service_threads=$(awk '/^Threads:/ {print $2}' /proc/$SERVICE_PID/status 2>/dev/null)"
 fi
-echo "service_sha256=$(sha256sum /data/phnixIot4G 2>/dev/null | awk '{print $1}')"
+echo "service_sha256=$(sha256sum 2>/dev/null < "/data/$S" | awk '{print $1}')"
 echo "data_free_kb=$(df -k /data 2>/dev/null | awk 'NR==2 {print $4}')"
 echo "watchdog_pids=$(ps 2>/dev/null | awk '$4 == "{helloworld}" {print $1}' | tr '\n' ' ')"
 for marker in run.active transfer-started original-service-owns; do
@@ -263,8 +278,7 @@ done
 
 def runtime_snapshot(adb: AdbClient) -> str:
     """Collect one passive support snapshot; no polling, tracing or process signals."""
-    command = r'''
-SERVICE_PID=$(pidof phnixIot4G 2>/dev/null | awk '{print $1}')
+    command = _SERVICE_PIDS_SH + r'''
 echo "=== capture: DTU-SYSTEMZEIT (nicht Hostzeit) ==="
 date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || true
 echo "service_pid=$SERVICE_PID"
@@ -302,7 +316,7 @@ dump_threads() {
     if [ -r "$task/stack" ]; then sed 's/^/stack /' "$task/stack" 2>/dev/null || true; fi
   done
 }
-for pid in $(pidof phnixIot4G 2>/dev/null); do dump_threads service "$pid"; done
+for pid in $SERVICE_PIDS; do dump_threads service "$pid"; done
 for pid in $(cat /tmp/phnix_ota_hook/gdb.pid 2>/dev/null) $(pidof gdb gdb-multiarch 2>/dev/null); do dump_threads gdb "$pid"; done
 for pid in $(cat /tmp/phnix_ota_hook/gdbserver.pid 2>/dev/null) $(pidof gdbserver 2>/dev/null); do dump_threads gdbserver "$pid"; done
 echo "=== dmesg tail (last 400 lines) ==="
