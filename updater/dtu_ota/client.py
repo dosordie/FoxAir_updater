@@ -15,6 +15,7 @@ from updater.common.firmware_manifest import FirmwareManifest
 from .package import (
     DtuOtaPackage, OFFLINE_V12_ONLY, RUN_ID_RE, ota_command_bytes, payload_pair_bytes,
 )
+from .connectivity import dtu_connection
 from .build_profiles import identify_adb, describe_build, V12, DtuBuildIdentificationError
 
 
@@ -136,6 +137,8 @@ class DtuOtaClient:
             expected_service_build_id=profile.elf_build_id,
         )
         hook_bytes, supervisor_bytes = payload_pair_bytes(hook, supervisor, offline_mode=offline_mode)
+        # Hint for the user only; read before the run touches the service.
+        connection = "" if offline_mode else dtu_connection(self.adb, profile)
         run_dir = self._run_dir(run_id)
         payload = f"{run_dir}/payload"
         self.adb.shell(f"mkdir -p '{payload}' '{run_dir}/state'")
@@ -175,11 +178,15 @@ class DtuOtaClient:
                 raise error
             reason = rejected.get("reason") or rejected.get("phase") or "preflight_failed"
             detail = rejected.get("detail") or str(error)
-            raise RunnerClientError(f"DTU preflight rejected ({reason}): {detail}") from error
+            failure = RunnerClientError(f"DTU preflight rejected ({reason}): {detail}")
+            failure.dtu_connection = connection
+            raise failure from error
         result = self.status(run_id, reconcile=False)
         # Human-readable identity accompanies the successful preflight result.
         # The on-device supervisor still validates the independently pinned SHA256.
         result["dtu_identity"] = describe_build(profile)
+        if connection:
+            result["dtu_connection"] = connection
         return result
 
     def start(self, run_id: str) -> dict[str, Any]:

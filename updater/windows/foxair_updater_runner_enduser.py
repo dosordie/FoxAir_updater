@@ -462,6 +462,12 @@ class MainWindow(user_gui.MainWindow):
                 "den vorhandenen PHNIX-Wiederaufnahmezustand fortgesetzt."
             )
 
+        if reason == "service_not_ready_before_hook":
+            return (
+                "Der LTE-Dienst wurde nicht rechtzeitig bereit. Häufigste Ursache ist eine fehlende "
+                "Mobilfunk- oder Cloud-Verbindung des LTE-Modems. Am Mainboard wurde nichts verändert."
+            )
+
         phase_text = {
             "dry-run-complete": (
                 "Die Vorprüfung ist abgeschlossen. Das Firmwareupdate ist vorbereitet, aber noch nicht gestartet."

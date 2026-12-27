@@ -7,13 +7,16 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from tests import test_dtu_ota_runner as runner_tests
-from updater.common.ota_completion_display import readiness_failure_text
+from updater.common.ota_completion_display import offline_hint_text, readiness_failure_text
+from updater.common.phnix_modem_info import MQTT_INIT_SIGNAL_ADDRESS, SERVING_SYSTEM_ADDRESS
 from updater.dtu_ota import offline
 from updater.dtu_ota.build_profiles import V10, V12
 from updater.dtu_ota.client import DtuOtaClient, RunnerClientError
+from updater.dtu_ota.connectivity import dtu_connection
 from updater.dtu_ota.package import (
     DtuOtaPackage, PackageError, payload_pair_bytes, shell_payload_bytes,
 )
@@ -93,6 +96,52 @@ class OfflinePackageTests(unittest.TestCase):
         self.assertIn("Wärmepumpe", readiness_failure_text("DTU package validation failed with code 148 before"))
 
 
+class DtuConnectionHintTests(unittest.TestCase):
+    """The preflight explains an offline DTU; it never decides about the run."""
+
+    def adb(self, init_signal, registration, pids="812"):
+        def shell(command, check=True):
+            if command.startswith("pidof"):
+                return pids
+            value = {MQTT_INIT_SIGNAL_ADDRESS: init_signal, SERVING_SYSTEM_ADDRESS: registration}
+            address = int(command.split("skip=")[1].split()[0])
+            return value[address].to_bytes(4, "little").hex(" ")
+        return mock.Mock(shell=shell)
+
+    def test_states(self):
+        self.assertEqual(dtu_connection(self.adb(1, 0), V12), "connected")
+        self.assertEqual(dtu_connection(self.adb(0, 1), V12), "no-cloud")
+        self.assertEqual(dtu_connection(self.adb(0, 2), V12), "no-network")
+        self.assertEqual(dtu_connection(self.adb(0, 0), V12), "no-network")
+
+    def test_unclear_state_gives_no_hint(self):
+        self.assertEqual(dtu_connection(self.adb(0, 0), V10), "unknown")
+        self.assertEqual(dtu_connection(self.adb(0, 0, pids=""), V12), "unknown")
+        self.assertEqual(dtu_connection(self.adb(0, 0, pids="1 2"), V12), "unknown")
+        self.assertEqual(dtu_connection(mock.Mock(shell=mock.Mock(side_effect=OSError)), V12), "unknown")
+        for state in ("connected", "unknown", "", None):
+            self.assertEqual(offline_hint_text(state), "")
+
+    def test_prepare_reports_the_state_only_for_regular_runs(self):
+        for offline_mode in (False, True):
+            with tempfile.TemporaryDirectory() as temp, \
+                    mock.patch("updater.dtu_ota.client.dtu_connection", return_value="no-network"):
+                _firmware, manifest = make_inputs(Path(temp))
+                path = Path(temp) / "manifest.json"
+                path.write_text(json.dumps(dataclasses.asdict(manifest)))
+                result = DtuOtaClient(runner_tests.FakeAdb(), source_root=ROOT).prepare(
+                    manifest_path=path, offline_mode=offline_mode)
+            self.assertEqual(result.get("dtu_connection"), None if offline_mode else "no-network")
+
+    def test_hint_names_cause_and_way_out(self):
+        for state in ("no-network", "no-cloud"):
+            text = offline_hint_text(state)
+            self.assertIn("offline", text)
+            self.assertIn("Offline-Modus", text)
+        self.assertIn("SIM", offline_hint_text("no-cloud"))
+
+
+@unittest.skipIf(os.name == "nt", "DTU shell payload")
 class OfflinePayloadTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

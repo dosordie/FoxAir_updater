@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
 import foxair_updater_gui as base
 import foxair_updater_release_runtime as runtime
 from updater.common.ota_completion_display import (
+    offline_hint_text,
     active_reboot_allowed,
     completion_actions_allowed,
     display_confirmation_allowed,
@@ -183,6 +184,8 @@ class MainWindow(runtime.MainWindow):
         self._adb_poll_state = "unknown"
         self._adb_poll_detail = ""
         self._auto_status_pending = False
+        self._offline_hint = ""
+        self._offline_start_declined = False
         self._readiness_reboot_hint = False
         self._stale_lock_blocked = False
         self._diagnostic_saved_run_ids: set[str] = set()
@@ -466,6 +469,7 @@ class MainWindow(runtime.MainWindow):
             return
         # A run prepared before the change contains the other script.
         self._runner_prepared_manifest = None
+        self._offline_hint = ""
         self.offline_note.setVisible(enabled)
 
     def _tidy_status_page(self) -> None:
@@ -738,14 +742,50 @@ class MainWindow(runtime.MainWindow):
                     self._dtu_version_text = str(version)
             if code == 0:
                 self._readiness_reboot_hint = False
+            self._offline_hint = offline_hint_text(
+                status.get("dtu_connection") if isinstance(status, dict) else None)
+            if self._offline_hint:
+                self._log("[DTU-Vorprüfung] LTE-Modem ist offline: " + str(status["dtu_connection"]))
         super()._done(op, code, output)
         self._refresh_enduser_widgets()
+
+    # ------------------------------------------------------- offline DTU hint
+    def _show_dry_run_result(self) -> None:
+        if self._offline_start_declined:
+            self._offline_start_declined = False  # already explained before
+            return
+        if self._offline_hint:
+            QMessageBox.warning(
+                self, "LTE-Modem ist offline",
+                self._offline_hint + "\n\nAm Mainboard wurde nichts verändert.")
+            return
+        super()._show_dry_run_result()
+
+    def _start_prepared_runner(self) -> None:
+        if self._offline_hint and self._runner_run_id:
+            box = QMessageBox(
+                QMessageBox.Warning, "LTE-Modem ist offline",
+                self._offline_hint + "\n\nEs wurde noch nichts gestartet.",
+                QMessageBox.Cancel, self)
+            box.button(QMessageBox.Cancel).setText("Abbrechen")
+            proceed = box.addButton("Trotzdem normal versuchen", QMessageBox.AcceptRole)
+            box.setDefaultButton(QMessageBox.Cancel)
+            box.exec()
+            if box.clickedButton() is not proceed:
+                self._offline_start_declined = True
+                self._run_runner("runner-discard-prepared", "discard-prepared",
+                                 "--run-id", self._runner_run_id)
+                return
+            self._offline_hint = ""
+        super()._start_prepared_runner()
 
     # --------------------------------------------------------- hung-run hints
     def _friendly_failed_preflight(self, status: dict) -> str:
         import re
         match = re.search(r"\bcode (\d{2,3})\b", str(status.get("detail") or ""))
         self._readiness_reboot_hint = bool(match and int(match.group(1)) in REBOOT_HINT_CODES)
+        if match and int(match.group(1)) == 144 and self._offline_hint:
+            return self._offline_hint + "\n\nEs wurden keine Firmwaredaten an das Mainboard übertragen."
         return runtime.MainWindow._friendly_failed_preflight(status)
 
     def _dry(self):

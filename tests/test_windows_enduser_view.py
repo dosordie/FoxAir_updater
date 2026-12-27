@@ -3,6 +3,7 @@
 The source checks always run. The offscreen Qt checks run only where PySide6
 and its system libraries are available (they are skipped in the plain CI).
 """
+import json
 import os
 import sys
 import tempfile
@@ -235,6 +236,33 @@ class EnduserViewQtTests(unittest.TestCase):
         w._runner_active = False
         w._buttons()
         self.assertTrue(w.backup_button.isEnabled())
+
+    def test_offline_dtu_is_explained_before_the_update_starts(self):
+        w, box = self.window, self.view.QMessageBox
+        prepared = json.dumps({"run_id": "r1", "phase": "dry-run-complete", "dtu_connection": "no-network"})
+        discarded = json.dumps({"discarded": True})
+        with mock.patch.object(w, "_run_runner") as run, \
+                mock.patch.object(box, "information") as ok, mock.patch.object(box, "warning") as warn:
+            # Preflight only: the result is the hint, not "Vorprüfung erfolgreich".
+            w._runner_autostart_after_prepare = False
+            w._done("runner-prepare", 0, prepared)
+            w._done("runner-discard-prepared", 0, discarded)
+            ok.assert_not_called()
+            self.assertIn("Offline-Modus", warn.call_args[0][2])
+            # Start: "Abbrechen" removes the prepared run and explains only once.
+            warn.reset_mock(); run.reset_mock()
+            w._done("runner-prepare", 0, prepared)
+            with mock.patch.object(box, "exec"), mock.patch.object(box, "clickedButton", return_value=None):
+                w._start_prepared_runner()
+            self.assertEqual(run.call_args[0][0], "runner-discard-prepared")
+            w._done("runner-discard-prepared", 0, discarded)
+            ok.assert_not_called(); warn.assert_not_called()
+            # A connected DTU keeps the established messages and start.
+            w._done("runner-prepare", 0, prepared.replace("no-network", "connected"))
+            w._start_prepared_runner()
+            self.assertEqual(run.call_args[0][0], "runner-start")
+            w._done("runner-discard-prepared", 0, discarded)
+            ok.assert_called_once()
 
     def test_offline_mode_needs_confirmation_and_is_never_persisted(self):
         w = self.window

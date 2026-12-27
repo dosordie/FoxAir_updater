@@ -201,6 +201,25 @@ def display_confirmation_allowed(status):
     return True
 
 
+def offline_hint_text(connection):
+    """Explain a DTU without cloud connection (dtu_ota.connectivity), or ''."""
+    cause = {
+        "no-network": "Es ist in keinem Mobilfunknetz eingebucht.",
+        "no-cloud": "Es ist im Mobilfunknetz eingebucht, bekommt aber keine Verbindung zur Cloud "
+                    "(zum Beispiel bei abgelaufener SIM-Karte).",
+    }.get(connection)
+    if cause is None:
+        return ""
+    return (
+        "Das LTE-Modem ist offline. " + cause + " Das normale Firmwareupdate kann so nicht starten.\n\n"
+        "• Wurde das LTE-Modem gerade erst eingeschaltet, bitte etwa 5 Minuten warten und die "
+        "Vorprüfung wiederholen.\n"
+        "• Sonst Antenne, Empfang und SIM-Karte prüfen.\n"
+        "• Bleibt das LTE-Modem offline, ist das Update nur im Offline-Modus möglich (experimentell): "
+        "unten rechts „Expertenansicht“ einschalten, dann „Erweitert“ → „Offline-Modus“."
+    )
+
+
 # v0.5.5 DTU readiness preflight (supervisor load_package codes 140-147, offline mode 148).
 READINESS_FAILURES = {
     72: "Auf dem LTE-Modem läuft noch ein früheres Update (Debugger oder Hook aktiv). "

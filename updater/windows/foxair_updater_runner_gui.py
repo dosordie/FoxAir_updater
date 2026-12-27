@@ -466,6 +466,14 @@ class MainWindow(legacy.MainWindow):
             )
         self._render_flow()
 
+    def _show_dry_run_result(self) -> None:
+        QMessageBox.information(
+            self,
+            "Vorprüfung erfolgreich",
+            "Update-Datei und LTE-Modem sind in Ordnung. Das Firmwareupdate "
+            "kann gestartet werden.\n\nAm Mainboard wurde nichts verändert.",
+        )
+
     def _done(self, op, code, output):
         if not op.startswith("runner-"):
             super()._done(op, code, output)
@@ -511,12 +519,7 @@ class MainWindow(legacy.MainWindow):
                     "Vorprüfung abgeschlossen; es sind keine Vorprüfungsdaten auf dem LTE-Modem gespeichert."
                 )
                 self._buttons()
-                QMessageBox.information(
-                    self,
-                    "Vorprüfung erfolgreich",
-                    "Update-Datei und LTE-Modem sind in Ordnung. Das Firmwareupdate "
-                    "kann gestartet werden.\n\nAm Mainboard wurde nichts verändert.",
-                )
+                self._show_dry_run_result()
             else:
                 QMessageBox.critical(
                     self,

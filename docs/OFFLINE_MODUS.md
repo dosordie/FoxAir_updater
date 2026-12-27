@@ -21,6 +21,7 @@ Ist die Cloud verbunden, ist das normale Update der richtige Weg.
 
 - **Windows:** Expertenansicht → „Erweitert“ → „Offline-Modus“. Die Option fragt nach, wird nicht gespeichert und zeigt auf der Update-Seite einen Hinweis.
 - **CLI:** `prepare --offline-mode`
+- **Hinweis:** Ohne Offline-Modus liest die Vorprüfung bei DTU V1.2 aus, ob der Dienst seit seinem Start einmal mit der Cloud verbunden war und ob er eingebucht ist. Wenn nicht, erklärt sie den Grund und verweist auf den Offline-Modus. Beim Start kann der Nutzer abbrechen oder es trotzdem normal versuchen. Der Hinweis selbst ändert nichts am Ablauf.
 
 ## Was der Originaldienst ohne Cloud macht
 

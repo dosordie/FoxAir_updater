@@ -122,6 +122,8 @@ def main() -> int:
         failure = {"ok": False, "error": str(error)}
         # An unsupported DTU build must be recognizable in the GUI even when
         # the preparation failed before any payload upload.
+        if getattr(error, "dtu_connection", ""):
+            failure["dtu_connection"] = error.dtu_connection
         if args.command in {"prepare", "dry-run"} and (
             "phnixIot4G-Build" in str(error)
             or "DTU-Service-SHA256" in str(error)
