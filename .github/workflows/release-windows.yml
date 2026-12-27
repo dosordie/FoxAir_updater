@@ -1,12 +1,12 @@
 name: Release Windows
 
 on:
-  # Explicit one-off release trigger for the validated v0.6.0 implementation.
+  # Explicit one-off release trigger for the validated v0.6.1 implementation.
   # Unrelated pushes never publish.
   push:
     branches: [main]
     paths:
-      - ".github/release-requests/windows-v0.6.0.txt"
+      - ".github/release-requests/windows-v0.6.1.txt"
   workflow_dispatch:
     inputs:
       version:
@@ -36,7 +36,7 @@ jobs:
     name: Build and publish Windows release
     runs-on: windows-latest
     env:
-      RELEASE_VERSION: ${{ github.event_name == 'push' && '0.6.0' || inputs.version }}
+      RELEASE_VERSION: ${{ github.event_name == 'push' && '0.6.1' || inputs.version }}
 
     steps:
       - name: Checkout selected ref

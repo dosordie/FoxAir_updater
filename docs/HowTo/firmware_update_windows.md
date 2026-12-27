@@ -1,6 +1,6 @@
 # Firmware-Update mit dem FoxAir Updater unter Windows
 
-Stand: 23. Dezember 2026 (FoxAir Updater ab v0.6.0)
+Stand: 28. Dezember 2026 (FoxAir Updater ab v0.6.1)
 
 Diese Anleitung beschreibt **nur den normalen Firmware-Update-Ablauf für Endanwender unter Windows**.
 
@@ -81,6 +81,14 @@ Nur fortfahren, wenn **Vorprüfung erfolgreich** angezeigt wird.
 > [!WARNING]
 > Schlägt die Vorprüfung fehl, das Firmwareupdate **nicht starten**. Die Fehlermeldungen stehen im Protokoll und sollten für die weitere Analyse gesichert werden.
 
+### Meldung „LTE-Modem ist offline“
+
+Das normale Firmwareupdate braucht ein LTE-Modem mit Cloud-Verbindung. Bei DTU V1.2 meldet die Vorprüfung, wenn diese Verbindung fehlt. Dann:
+
+1. Wurde das LTE-Modem gerade erst eingeschaltet, etwa 5 Minuten warten und die Vorprüfung wiederholen.
+2. Sonst Antenne, Empfang und SIM-Karte prüfen.
+3. Bleibt das LTE-Modem offline, ist das Update nur im [Offline-Modus](#9-offline-modus-experimentell) möglich.
+
 ## 5. Firmwareupdate starten
 
 Nach erfolgreicher Vorprüfung:
@@ -155,6 +163,31 @@ Unter **Erweitert** befinden sich Optionen, die im normalen Ablauf normalerweise
 - **MQTT bei Update aus:** optionale Test-/Sonderfunktion. Im normalen Updatepfad bleibt MQTT verbunden.
 
 Die Wartungsfunktionen für persistente Statistikzähler gehören **nicht** zum normalen Firmwareupdate und sollten nur gezielt verwendet werden.
+
+## 9. Offline-Modus (experimentell)
+
+Der Offline-Modus ist ein eigener Update-Weg für LTE-Modems, die keine Mobilfunk- oder Cloud-Verbindung bekommen, zum Beispiel ohne Empfang oder mit abgelaufener SIM-Karte.
+
+> [!WARNING]
+> Der Offline-Modus ist bisher **nur im Simulator getestet, noch nicht an einer echten Wärmepumpe**. Hat das LTE-Modem eine Cloud-Verbindung, das normale Update verwenden.
+
+**Voraussetzungen:**
+
+- LTE-Modem mit **DTU V1.2**. DTU V1.0 wird abgelehnt.
+- Die SIM-Karte ist eingelegt und lesbar, auch wenn sie abgelaufen ist. Mit fehlender, defekter oder PIN-gesperrter SIM-Karte geht es nicht.
+- Das LTE-Modem hat die Wärmepumpe bereits erkannt.
+- Das LTE-Modem war seit dem letzten Start seines LTE-Dienstes nicht mit der Cloud verbunden. Sonst lehnt der Updater den Offline-Modus ab; dann das LTE-Modem neu starten und es erneut versuchen.
+
+**Ablauf:**
+
+1. Unten rechts **Expertenansicht** einschalten und **Erweitert** öffnen.
+2. **Offline-Modus: Update ohne Mobilfunk/Cloud** anhaken und die Abfrage bestätigen. Auf der Seite **Firmwareupdate** steht danach der Hinweis **Offline-Modus ist eingeschaltet.**
+3. **Vorprüfung** und **Firmwareupdate starten** wie beim normalen Update (Abschnitte 4 und 5). Auch hier auf die ausdrückliche Erfolgsmeldung warten; 100 % Übertragung reichen nicht.
+4. Am Ende startet der Updater den LTE-Dienst einmal neu. Bittet er stattdessen um einen Neustart des LTE-Modems, das LTE-Modem einmal neu starten.
+
+Die Einstellung gilt nur, bis das Programm beendet wird. Bei Problemen bitte das Diagnosepaket speichern und melden.
+
+Technische Details: [Offline-Modus](../OFFLINE_MODUS.md).
 
 ## Für Fortgeschrittene
 

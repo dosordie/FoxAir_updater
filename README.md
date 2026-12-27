@@ -57,6 +57,7 @@ Die Windows-Anwendung bietet unter anderem:
 - Anzeige des Updatefortschritts;
 - Fortsetzen der Statusanzeige nach einem kurzzeitigen Verbindungsverlust;
 - Diagnose von LTE, SIM, Cloud-Verbindung und Mainboard;
+- experimenteller Offline-Modus für LTE-Modems ohne Mobilfunk- oder Cloud-Verbindung (nur DTU V1.2);
 - Export von Protokollen und Diagnosepaketen;
 - erweiterte Wartungs- und Diagnosefunktionen für erfahrene Anwender.
 
@@ -104,6 +105,17 @@ Bei einem unbekannten Modell sollte trotzdem immer zuerst der tatsächlich ausge
 Die ausführliche Schritt-für-Schritt-Anleitung gibt es hier:
 
 **[Firmwareupdate unter Windows](docs/HowTo/firmware_update_windows.md)**
+
+---
+
+## Offline-Modus (experimentell)
+
+Das normale Firmwareupdate braucht ein LTE-Modem mit Cloud-Verbindung. Seit v0.6.1 gibt es für LTE-Modems ohne Netz oder mit abgelaufener SIM-Karte einen eigenen Offline-Modus in der Expertenansicht.
+
+- Nur für **DTU V1.2**; die SIM-Karte muss eingelegt und lesbar sein.
+- Bisher **nur im Simulator getestet, noch nicht an einer echten Wärmepumpe**.
+
+Bedienung: **[Offline-Modus in der Windows-Anleitung](docs/HowTo/firmware_update_windows.md#9-offline-modus-experimentell)**. Technische Details: **[docs/OFFLINE_MODUS.md](docs/OFFLINE_MODUS.md)**.
 
 ---
 
