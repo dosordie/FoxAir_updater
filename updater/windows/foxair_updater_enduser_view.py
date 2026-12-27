@@ -755,6 +755,8 @@ class MainWindow(runtime.MainWindow):
             self._offline_start_declined = False  # already explained before
             return
         if self._offline_hint:
+            self._flow_title = "LTE-Modem ist offline"
+            self._set_step("runner-offline-hint", "warn", self._offline_hint)
             QMessageBox.warning(
                 self, "LTE-Modem ist offline",
                 self._offline_hint + "\n\nAm Mainboard wurde nichts verändert.")

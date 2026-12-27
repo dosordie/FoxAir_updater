@@ -264,6 +264,32 @@ class EnduserViewQtTests(unittest.TestCase):
             w._done("runner-discard-prepared", 0, discarded)
             ok.assert_called_once()
 
+    def test_rejected_preflight_is_explained_in_a_dialog_and_in_the_flow(self):
+        # Exact error text of DtuOtaClient.prepare for a rejected preflight.
+        w, box = self.window, self.view.QMessageBox
+
+        def rejected(code, connection):
+            return json.dumps({
+                "ok": False, "dtu_connection": connection,
+                "error": "DTU preflight rejected (package_validation_failed): DTU package validation "
+                         f"failed with code {code} before any service or OTA action."})
+
+        with mock.patch.object(w, "_run_runner"), mock.patch.object(box, "critical") as generic:
+            for code, connection, expected in (
+                    (144, "no-network", "Offline-Modus"),
+                    (144, "no-cloud", "abgelaufener SIM-Karte"),
+                    (144, "connected", "noch nicht bereit"),
+                    (141, "connected", "Watchdogs")):
+                with self.subTest(code=code, connection=connection), \
+                        mock.patch.object(box, "warning") as warn:
+                    w._done("runner-prepare", 1, rejected(code, connection))
+                    warn.assert_called_once()
+                    self.assertIn(expected, warn.call_args[0][2])
+                    self.assertIn(expected, w.runner_status_text.text())
+                    self.assertIn(expected, w.flow_status.text())
+                    self.assertEqual(w._readiness_reboot_hint, code == 141)
+            generic.assert_not_called()
+
     def test_offline_mode_needs_confirmation_and_is_never_persisted(self):
         w = self.window
         box = self.view.QMessageBox

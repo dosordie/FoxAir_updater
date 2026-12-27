@@ -421,7 +421,7 @@ class MainWindow(base.MainWindow):
             for level, text in self._flow_steps.values():
                 color = colors.get(level, GRAY)
                 lines.append(
-                    f'<span style="color:{color};"><b>●</b></span> {escape(text)}'
+                    f'<span style="color:{color};"><b>●</b></span> {escape(text).replace(chr(10), "<br>")}'
                 )
         self.flow_status.setText("<br>".join(lines))
 

@@ -22,6 +22,7 @@ import foxair_updater_runner_gui as runner
 from updater.common.ota_completion_display import readiness_failure_text
 
 
+_REJECTED_PREFLIGHT_RE = re.compile(r"DTU preflight rejected \(([^)]*)\): (.*)", re.S)
 _FAILED_RUN_RE = re.compile(
     r"(?:/data/foxair_ota_runner/)?runs/([A-Za-z0-9._-]+)/payload/dtu_ota_supervisor\.sh"
 )
@@ -495,6 +496,19 @@ class MainWindow(runner.MainWindow):
                     self.runner_status_text.setText(message)
                     self._buttons()
                     QMessageBox.warning(self, "Vorprüfung gesperrt", message)
+                    return
+                rejected = _REJECTED_PREFLIGHT_RE.search(error)
+                if rejected:
+                    # The backend has already read the failed run status and
+                    # passes its reason and detail on in the error text.
+                    message = self._friendly_failed_preflight(
+                        {"reason": rejected.group(1), "detail": rejected.group(2)})
+                    self._flow_title = "Vorprüfung abgelehnt"
+                    self.progress_text.clear()
+                    self._set_step("runner-preflight-blocked", "warn", message)
+                    self.runner_status_text.setText(message)
+                    self._buttons()
+                    QMessageBox.warning(self, "Vorprüfung abgelehnt", message)
                     return
                 run_id = self._failed_run_id(output)
                 if run_id:
