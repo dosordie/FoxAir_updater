@@ -14,7 +14,7 @@ from tests import test_dtu_ota_runner as runner_tests
 from updater.common.ota_completion_display import offline_hint_text, readiness_failure_text
 from updater.common.phnix_modem_info import MQTT_INIT_SIGNAL_ADDRESS, SERVING_SYSTEM_ADDRESS
 from updater.dtu_ota import offline
-from updater.dtu_ota.build_profiles import V10, V12
+from updater.dtu_ota.build_profiles import SERVICE_SHA256_COMMAND, V10, V12
 from updater.dtu_ota.client import DtuOtaClient, RunnerClientError
 from updater.dtu_ota.connectivity import dtu_connection
 from updater.dtu_ota.package import (
@@ -83,7 +83,7 @@ class OfflinePackageTests(unittest.TestCase):
         adb = runner_tests.FakeAdb()
         original = adb.shell
         adb.shell = lambda command, check=True: (
-            V10.service_sha256 if "sha256sum '/data/phnixIot4G'" in command else original(command, check))
+            V10.service_sha256 if command == SERVICE_SHA256_COMMAND else original(command, check))
         with tempfile.TemporaryDirectory() as temp:
             _firmware, manifest = make_inputs(Path(temp))
             manifest_path = Path(temp) / "manifest.json"
