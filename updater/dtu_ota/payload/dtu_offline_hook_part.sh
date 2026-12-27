@@ -18,10 +18,13 @@ offline_wait_for_yield() {
     # suspected ARM step-over deadlock (Issue #71). The second set sits on the
     # sleep/yield calls inside the same loops.
     if test -f /data/phnixIot4G.tls-lab; then
-        # Lab only: qemu-user starts at the program entry. Stopping there while
-        # main() still creates threads can lose breakpoints or crash QEMU, so
-        # first run to the endless loop that main() enters afterwards.
-        printf '%s\n' 'tbreak *0xb790' 'continue'
+        # Lab only: qemu-user starts at the program entry. Stops while the
+        # service still creates its threads can lose breakpoints or crash
+        # QEMU, so first run to the point where the ProductKey was stored.
+        # The lab seeded the idle values for the checks before the hook;
+        # clear them, so the service really reads the ProductKey.
+        printf '%s\n' 'set {unsigned char}0x94eb8 = 0' 'set {unsigned short}0x98903 = 0' \
+            'set {unsigned char}0x98a94 = 0' 'tbreak *0x146e4' 'continue'
     fi
     cat <<GDBEOF
 break *0x1fc74
