@@ -716,6 +716,13 @@ def _simulated_process_memory(address: int, length: int) -> bytes | None:
     cloud_blocked = bool(runtime_state.get("cloud_blocked"))
     mqtt_init_signal = 0 if cloud_blocked else 1
     mqtt_state = 0 if cloud_blocked else 2
+    serving_system = (1, 1, 1, 0, 1, 8)
+    lte_service = work.OFFLINE_SCENARIOS.get(str(state.get("scenario", "")))
+    if lte_service is not None:
+        # DTU without mobile service: MQTT never came up since service start.
+        mqtt_init_signal = mqtt_state = pclient = 0
+        if lte_service == "no-network":
+            serving_system = (2, 2, 2, 0, 0, 0)
     segments = (
         (0x91B60, statistics_bytes),
         (0x93124, u32(0)),
@@ -733,14 +740,14 @@ def _simulated_process_memory(address: int, length: int) -> bytes | None:
         (0x98026, padded("FoxAir LAB", 64)),
         (0x98168, u16(0x1234)),
         (0x9816C, u32(0x00F0A123)),
-        (0x981B4, b"".join(u32(value) for value in (1, 1, 1, 0, 1, 8))),
+        (0x981B4, b"".join(u32(value) for value in serving_system)),
         (0x98912, bytes([2])),
         (0x9896C, bytes(64)),
         (0x989B0, bytes(64)),
         (0x98A58, padded("FOXAir-TestVM", 64)),
         (0x98A98, padded("foxairLab", 24)),
         (0x98AB0, b"".join(u32(value) for value in (1, 3, 7))),
-        (pclient + 0x4DC, u32(mqtt_state)),
+        *(((pclient + 0x4DC, u32(mqtt_state)),) if pclient else ()),
     )
     for start, data in segments:
         offset = address - start

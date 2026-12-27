@@ -61,6 +61,18 @@ class OfflineScenarioTests(unittest.TestCase):
         self.assertEqual((data[624899], data[624900], data[625300]), (5, 1, 12))
         self.assertEqual(data[609976:609988], b"a5cVutQfC8x\0")
 
+    def test_modem_info_shows_the_missing_connection(self):
+        def memory(scenario, address):
+            with tempfile.TemporaryDirectory() as temp, \
+                    mock.patch.object(permissive, "scenario_state", lambda: {"scenario": scenario}), \
+                    mock.patch.object(permissive, "_runtime_sim_home", lambda: Path(temp)), \
+                    mock.patch.object(permissive, "root_path", lambda remote: Path(temp) / remote.lstrip("/")):
+                return int.from_bytes(permissive._simulated_process_memory(address, 4), "little")
+        mqtt_init, registration = 0x936A8, 0x981B4
+        self.assertEqual((memory("success", mqtt_init), memory("success", registration)), (1, 1))
+        self.assertEqual((memory("offline-no-data", mqtt_init), memory("offline-no-data", registration)), (0, 1))
+        self.assertEqual((memory("offline-no-network", mqtt_init), memory("offline-no-network", registration)), (0, 2))
+
     def test_v10_service_has_no_offline_tuple(self):
         with mock.patch.object(work, "scenario_state", lambda: {"scenario": "offline-no-network"}):
             self.assertIsNone(work.lab_readiness_fields(
