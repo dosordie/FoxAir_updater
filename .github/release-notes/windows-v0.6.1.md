@@ -8,7 +8,7 @@ Neu ist vor allem ein **Offline-Modus (experimentell)** für LTE-Modems ohne Mob
 - **Hinweis bei Offline-Modem:** Bei DTU V1.2 erkennt die Vorprüfung, wenn das LTE-Modem keine Verbindung zur Cloud hat, und erklärt, was zu tun ist.
 - **Verständliche Fehlermeldungen:** Schlägt die Vorprüfung fehl, steht der Grund jetzt direkt im Fenster und nicht mehr nur im Protokoll.
 - **Kein Einfrieren mehr bei sehr vielen Protokollzeilen:** Massenhaft gleiche Zeilen werden gekürzt.
-- **Diagnose stört den LTE-Dienst nicht mehr:** Das Speichern eines Diagnosepakets konnte bisher einen Neustart des LTE-Dienstes auslösen.
+- **Schonendere Diagnose:** Das Speichern eines Diagnosepakets sollte den LTE-Dienst nicht mehr ungewollt neu starten.
 
 ## Wichtig zum Offline-Modus
 
