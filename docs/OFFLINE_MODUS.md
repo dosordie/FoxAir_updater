@@ -39,11 +39,13 @@ Der normale Hook übergibt den Update-Auftrag in der MQTT-Schleife bei `0x1FE40`
 ## Was der Offline-Modus anders macht
 
 1. **Bereitschaft:** Board-Schritt 12, UART frei, alle OTA-Merker 0 und ein vom Mainboard gelesener ProductKey. `dtu_run_step` darf 5, 7 oder 11 sein.
-2. **Startpunkt:** Der Hook wartet an allen fünf Schleifen, prüft dieselben Leerlaufbedingungen und übergibt dort den Auftrag. Passt es nach 60 Versuchen nicht, bricht er ab, bevor etwas gesendet wurde.
+2. **Startpunkt:** Der Hook wartet an allen fünf Schleifen, prüft dieselben Leerlaufbedingungen und übergibt dort den Auftrag. Dazu gehören alle OTA-Merker, der ProductKey und dass der Dienst seit seinem Start nie mit der Cloud verbunden war. Passt es nach 60 Versuchen nicht, bricht er ab, bevor etwas gesendet wurde. Unabhängig davon gilt eine Grenze von 10 Minuten bis zur Annahme durch das Mainboard (`offline_start_timeout`), mit demselben Weg wie „Sicher abbrechen“.
 3. **Cloud-Thread parken:** Nach dem Auftrag läuft der Thread bei `0x1FE40` weiter. Ohne MQTT schläft er dort nur. So startet während der Übertragung keine Anmeldung.
-4. **`dtu_run_step`:** Wird für die Dauer des Updates auf 11 gesetzt.
-5. **30-Minuten-Neustart:** Ein eigener kleiner Prozess setzt den Zähler alle 20 s zurück. Er überlebt auch einen Ausfall des Supervisors, endet mit dem Lauf oder nach spätestens 6 Stunden. Kann er nicht starten, beginnt das Update nicht (`offline_guard_failed`).
-6. **Abschluss:** Nach bestätigtem Erfolg wird der LTE-Dienst einmal normal neu gestartet. Das hebt Punkt 3 und 4 auf.
+4. **`dtu_run_step`:** Wird für die Dauer des Updates auf 11 gesetzt. Das geschieht erst, wenn der Auftrag vollständig gespeichert ist. Sonst kann der Update-Thread des Dienstes die alte `OTA_INFO` über den neuen Auftrag laden, und er geht mit SSID 0 hinaus (im Labor beobachtet).
+5. **30-Minuten-Neustart:** Ein eigener kleiner Prozess setzt den Zähler alle 20 s zurück. Er überlebt auch einen Ausfall des Supervisors, endet mit dem Lauf oder, wenn kein Supervisor mehr läuft, nach spätestens 6 Stunden. Kann er nicht starten, beginnt das Update nicht (`offline_guard_failed`). Der Supervisor prüft das Alter des letzten bestätigten Zurücksetzens. Liegt es über 90 s zurück, setzt er den Zähler selbst zurück und ersetzt den Prozess.
+6. **Abschluss:** Jedes Ergebnis nach dem Start des Hooks beendet auch den Offline-Modus: Erfolg, später Erfolg, Fehlerreport, gleiche Version, Abbruch, Timeout und manuelle Wiederherstellung. Der LTE-Dienst wird dazu einmal normal neu gestartet, aber nie während einer Übertragung. Das hebt Punkt 3 und 4 auf und ändert nichts am Ergebnis des Mainboards. Das Statusfeld `offline_restore` steht danach auf `restarted`, `not-needed` oder `required`. Bei `required` bittet die GUI um einen Neustart des LTE-Modems. Sonst sollte der Dienst die DTU nach rund 30 Minuten selbst neu starten.
+7. **Online-Sperre:** War der Dienst seit seinem Start mit der Cloud verbunden (`0x936A8`), wird der Offline-Modus abgelehnt (Code 149). Kommt der Empfang erst während des Updates zurück, bleibt das ohne Wirkung: Nur der geparkte Thread kann MQTT starten.
+8. **Diagnose:** `offline-mode.log` sammelt Warteschleife, Run Step, DTU State, letztes Zurücksetzen des Zählers und das Ergebnis des letzten Dienstneustarts. Zusammen mit `offline-guard.state` liegt es im Diagnosepaket.
 
 Nichts davon wird dauerhaft in den Originaldienst geschrieben. Erfolg gilt nach denselben Regeln wie beim normalen Update (C36E 5, Schritt 12). 100 % Übertragung allein genügt nicht.
 
