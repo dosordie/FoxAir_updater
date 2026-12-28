@@ -82,6 +82,11 @@ class OfflineScenarioTests(unittest.TestCase):
         with mock.patch.object(work, "scenario_state", lambda: {"scenario": "success"}):
             self.assertIs(work.lab_readiness_fields(V12), work._LAB_READINESS_TUPLES[V12])
 
+    def test_only_the_online_tuple_marks_a_cloud_connection(self):
+        # MQTT_init_signal: the updater refuses its offline mode when it is set.
+        self.assertEqual(dict(work._LAB_READINESS_TUPLES[V12])[0x936A8], b"\x01\0\0\0")
+        self.assertNotIn(0x936A8, dict(work._LAB_OFFLINE_READINESS_TUPLES[V12]))
+
     def test_runner_script_parses_and_keeps_mqtt_peer_online_only(self):
         subprocess.run(["bash", "-n", str(RUNNER)], check=True)
         source = RUNNER.read_text(encoding="utf-8")

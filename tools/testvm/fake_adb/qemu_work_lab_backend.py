@@ -893,9 +893,15 @@ def _schedule_idle_service_restart(
 
 
 _LAB_READINESS_TUPLES = {
-    # V1.2: run step 11, DTU state 4, board OTA step 12, UART send flag 0
+    # V1.2: run step 11, DTU state 4, board OTA step 12, UART send flag 0 and
+    # MQTT_init_signal 1 (0x936A8), which tells the updater's offline mode that
+    # this DTU is online. The service itself sets it in ali_mqtt_init() and reads
+    # it only afterwards (0x1FE40), so the early value does not change its run.
+    # The ProductKey stays empty: with a value the service would no longer wait
+    # for the answer of the mainboard before it connects.
     "7c573431f0a67620d473419644a83a4f4dc04b8a91bde5923c74a63ba1eaedb7":
-        ((624899, b"\x0b"), (624900, b"\x04"), (625300, b"\x0c"), (602332, b"\0\0\0\0")),
+        ((624899, b"\x0b"), (624900, b"\x04"), (625300, b"\x0c"), (602332, b"\0\0\0\0"),
+         (603816, b"\x01\0\0\0")),
     # V1.0: same fields (ELF symbols app/ota_info/isSendFlag)
     "57b415b0143f598e81bccb9d5d5c4ee848df817b79dc1493c3cfdb6d8c96409c":
         ((0x129189, b"\x0b"), (0x12918a, b"\x04"), (0x1292fc, b"\x0c"), (0xa0728, b"\0")),
