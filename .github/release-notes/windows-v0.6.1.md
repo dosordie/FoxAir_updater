@@ -19,7 +19,7 @@ Neu ist vor allem ein **Offline-Modus (experimentell)** für LTE-Modems ohne Mob
 
 ## Hinweise
 
-- Anleitung: [Firmware-Update unter Windows](https://github.com/dosordie/FoxAir_updater/blob/main/docs/HowTo/firmware_update_windows.md#9-offline-modus-experimentell).
+- Anleitung: [Firmware-Update unter Windows](https://dosordie.github.io/FoxAir_Control/firmwareupdate-windows/).
 - ADB / Android Platform Tools sind weiterhin separat erforderlich. Die Windows-Dateien sind nicht kommerziell signiert.
 
 Firmwareupdates erfolgen wie bisher auf eigenes Risiko.
