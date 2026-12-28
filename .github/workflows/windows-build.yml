@@ -38,7 +38,7 @@ jobs:
           $version = "$($match.Groups[1].Value).$($match.Groups[2].Value).$nextPatch-dev.$env:GITHUB_RUN_NUMBER"
           # Optional planned next release on work (e.g. a larger update): set to "x.y.z"
           # to label dev builds with it instead of the next patch. Empty: next patch.
-          $nextRelease = "0.6.1"
+          $nextRelease = ""
           if ($nextRelease) { $version = "$nextRelease-dev.$env:GITHUB_RUN_NUMBER" }
           $files = @(
             @{ path='updater/windows/foxair_updater_app.py'; pattern='(?m)^APP_VERSION\s*=\s*"[^"]+"'; replace="APP_VERSION = `"$version`"" },

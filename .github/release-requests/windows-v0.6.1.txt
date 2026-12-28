@@ -1,0 +1,6 @@
+FoxAir Updater Windows Stable v0.6.1
+
+Explicit release request for main.
+Release: windows-v0.6.1
+Validated development commit: 0d2b0daaa69758d795fdb301a19e0a2feaa2deba
+Regression tests on Windows and Linux and the Windows build successful; maintainer approved release.
